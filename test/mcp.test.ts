@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { EgovClient } from "../src/egov.ts";
 import { createApp } from "../src/index.ts";
+import { SKILL_FRONTMATTER, SKILL_MD, SKILL_URI, SKILLS_EXTENSION_ID } from "../src/skill.ts";
 import {
   SAMPLE_AMBIGUOUS_SEARCH_RESPONSE,
   SAMPLE_KEYWORD_RESPONSE,
@@ -87,11 +90,45 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
     });
     expect(initRes.status).toBe(200);
     const initJson = (await initRes.json()) as {
-      result: { protocolVersion: string; serverInfo: { name: string }; capabilities: { tools: unknown } };
+      result: {
+        protocolVersion: string;
+        serverInfo: { name: string };
+        instructions: string;
+        capabilities: {
+          tools: Record<string, unknown>;
+          resources: Record<string, unknown>;
+          extensions: Record<string, Record<string, unknown>>;
+        };
+      };
     };
     expect(initJson.result.protocolVersion).toBe("2025-06-18");
     expect(initJson.result.serverInfo.name).toBe("hourei.2-38.com");
-    expect(initJson.result.capabilities.tools).toBeDefined();
+    expect(initJson.result.capabilities).toEqual({
+      tools: {},
+      resources: {},
+      extensions: {
+        [SKILLS_EXTENSION_ID]: {},
+      },
+    });
+    expect(initJson.result.instructions).toContain(SKILL_URI);
+    expect(initJson.result.instructions).toContain("get_law_toc");
+
+    const discoverRes = await rpc(app, { jsonrpc: "2.0", id: 101, method: "server/discover" });
+    expect(discoverRes.status).toBe(200);
+    const discoverJson = (await discoverRes.json()) as {
+      result: {
+        supportedVersions: string[];
+        capabilities: Record<string, unknown>;
+        instructions: string;
+        ttlMs: number;
+        cacheScope: string;
+      };
+    };
+    expect(discoverJson.result.supportedVersions).toContain("2025-06-18");
+    expect(discoverJson.result.capabilities).toEqual(initJson.result.capabilities);
+    expect(discoverJson.result.instructions).toBe(initJson.result.instructions);
+    expect(discoverJson.result.ttlMs).toBe(3600000);
+    expect(discoverJson.result.cacheScope).toBe("public");
 
     const notifRes = await rpc(app, {
       jsonrpc: "2.0",
@@ -314,7 +351,7 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
     expect(((await badJson.json()) as { error: { code: number } }).error.code).toBe(-32700);
 
     // Unknown method
-    const badMethod = await rpc(app, { jsonrpc: "2.0", id: 20, method: "resources/list" });
+    const badMethod = await rpc(app, { jsonrpc: "2.0", id: 20, method: "prompts/list" });
     expect(badMethod.status).toBe(200);
     expect(((await badMethod.json()) as { error: { code: number } }).error.code).toBe(-32601);
 
@@ -340,5 +377,151 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
     expect(ambigJson.result.isError).toBe(true);
     expect(ambigJson.result.content[0].text).toContain('"code": "ambiguous"');
     expect(ambigJson.result.content[0].text).toContain("322AC0000000164");
+  });
+
+  it("supports SEP-2640 Skills over MCP (skills/list, skills/get, resources/list, resources/read) with exact SHA-256 and byte-for-byte SKILL.md sync", async () => {
+    // 1. Byte-for-byte sync between src/skill.ts and skills/hourei-mcp/SKILL.md
+    const diskSkillMd = readFileSync("skills/hourei-mcp/SKILL.md", "utf8");
+    expect(SKILL_MD).toBe(diskSkillMd);
+
+    const app = createMcpTestApp();
+
+    // 2. skills/list
+    const listRes = await rpc(app, { jsonrpc: "2.0", id: 40, method: "skills/list" });
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as {
+      result: {
+        resultType: string;
+        ttlMs: number;
+        cacheScope: string;
+        skills: Array<{
+          uri: string;
+          frontmatter: {
+            name: string;
+            description: string;
+            license: string;
+            metadata: { version: string; author: string };
+          };
+          resources: Array<{ uri: string; digest: string; size: number }>;
+        }>;
+      };
+    };
+    expect(listJson.result.resultType).toBe("complete");
+    expect(listJson.result.ttlMs).toBe(3600000);
+    expect(listJson.result.cacheScope).toBe("public");
+    expect(listJson.result.skills).toHaveLength(1);
+
+    const listedSkill = listJson.result.skills[0];
+    expect(listedSkill.uri).toBe(SKILL_URI);
+    expect(listedSkill.frontmatter).toEqual(SKILL_FRONTMATTER);
+    expect(listedSkill.frontmatter.name).toBe("hourei-mcp");
+    expect(listedSkill.frontmatter.license).toBe("MIT");
+    expect(listedSkill.frontmatter.metadata).toEqual({
+      version: "1.0.0",
+      author: "Kan Ninomiya / kandotrun",
+    });
+    expect(listedSkill.resources).toHaveLength(1);
+    expect(listedSkill.resources[0].uri).toBe(SKILL_URI);
+    expect(listedSkill.resources[0].digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+    // 3. skills/get (hit)
+    const getHitRes = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 41,
+      method: "skills/get",
+      params: { uri: SKILL_URI },
+    });
+    expect(getHitRes.status).toBe(200);
+    const getHitJson = (await getHitRes.json()) as {
+      result: {
+        resultType: string;
+        ttlMs: number;
+        cacheScope: string;
+        skill: typeof listedSkill;
+      };
+    };
+    expect(getHitJson.result.resultType).toBe("complete");
+    expect(getHitJson.result.ttlMs).toBe(3600000);
+    expect(getHitJson.result.cacheScope).toBe("public");
+    expect(getHitJson.result.skill).toEqual(listedSkill);
+
+    // 4. skills/get (miss -> -32002 with data.uri)
+    const missingSkillUri = "skill://nonexistent/SKILL.md";
+    const getMissRes = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 42,
+      method: "skills/get",
+      params: { uri: missingSkillUri },
+    });
+    expect(getMissRes.status).toBe(200);
+    const getMissJson = (await getMissRes.json()) as {
+      error: { code: number; message: string; data: { uri: string } };
+    };
+    expect(getMissJson.error.code).toBe(-32002);
+    expect(getMissJson.error.data).toEqual({ uri: missingSkillUri });
+
+    // 5. resources/list
+    const resListRes = await rpc(app, { jsonrpc: "2.0", id: 43, method: "resources/list" });
+    expect(resListRes.status).toBe(200);
+    const resListJson = (await resListRes.json()) as {
+      result: {
+        ttlMs: number;
+        cacheScope: string;
+        resources: Array<{ uri: string; name: string; description: string; mimeType: string }>;
+      };
+    };
+    expect(resListJson.result.ttlMs).toBe(3600000);
+    expect(resListJson.result.cacheScope).toBe("public");
+    expect(resListJson.result.resources).toEqual([
+      {
+        uri: SKILL_URI,
+        name: "hourei-mcp",
+        description: SKILL_FRONTMATTER.description,
+        mimeType: "text/markdown",
+      },
+    ]);
+
+    // 6. resources/read (hit) & verify SHA-256 digest + UTF-8 byteLength match actual bytes
+    const readHitRes = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 44,
+      method: "resources/read",
+      params: { uri: SKILL_URI },
+    });
+    expect(readHitRes.status).toBe(200);
+    const readHitJson = (await readHitRes.json()) as {
+      result: {
+        ttlMs: number;
+        cacheScope: string;
+        contents: Array<{ uri: string; mimeType: string; text: string }>;
+      };
+    };
+    expect(readHitJson.result.ttlMs).toBe(3600000);
+    expect(readHitJson.result.cacheScope).toBe("public");
+    expect(readHitJson.result.contents).toHaveLength(1);
+    const content = readHitJson.result.contents[0];
+    expect(content.uri).toBe(SKILL_URI);
+    expect(content.mimeType).toBe("text/markdown");
+    expect(content.text).toBe(diskSkillMd);
+
+    const expectedBytes = Buffer.from(content.text, "utf8");
+    const expectedDigest = `sha256:${createHash("sha256").update(expectedBytes).digest("hex")}`;
+    expect(listedSkill.resources[0].digest).toBe(expectedDigest);
+    expect(listedSkill.resources[0].size).toBe(expectedBytes.byteLength);
+
+    // 7. resources/read (miss -> -32002 with data.uri)
+    const missingResourceUri = "skill://hourei-mcp/MISSING.md";
+    const readMissRes = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 45,
+      method: "resources/read",
+      params: { uri: missingResourceUri },
+    });
+    expect(readMissRes.status).toBe(200);
+    const readMissJson = (await readMissRes.json()) as {
+      error: { code: number; message: string; data: { uri: string } };
+    };
+    expect(readMissJson.error.code).toBe(-32002);
+    expect(readMissJson.error.data).toEqual({ uri: missingResourceUri });
   });
 });

@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { EgovClient } from "../src/egov.ts";
 import { createApp } from "../src/index.ts";
+import { SKILL_FRONTMATTER, SKILL_MD } from "../src/skill.ts";
 import {
   SAMPLE_ABBREV_SEARCH_RESPONSE,
   SAMPLE_AMBIGUOUS_SEARCH_RESPONSE,
@@ -82,12 +84,75 @@ describe("REST API endpoints", () => {
     expect(html).toContain("hourei.2-38.com");
     expect(html).toContain("orca bot tools add https://hourei.2-38.com/mcp");
     expect(html).toContain("claude mcp add --transport http hourei https://hourei.2-38.com/mcp");
+    expect(html).toContain("SEP-2640");
+    expect(html).toContain("io.modelcontextprotocol/skills");
+    expect(html).toContain("/skill.md");
+    expect(html).toContain("/.well-known/mcp.json");
+    expect(html).toContain("npx skills add kandotrun/hourei");
 
     const jsonRes = await app.request("/", { headers: { Accept: "application/json" } });
     expect(jsonRes.status).toBe(200);
-    const body = (await jsonRes.json()) as { service: string; mcp: { endpoint: string } };
+    const body = (await jsonRes.json()) as {
+      service: string;
+      mcp: { endpoint: string; extensions: string[] };
+      endpoints: { skill: string; wellKnownMcp: string };
+    };
     expect(body.service).toBe("hourei.2-38.com");
     expect(body.mcp.endpoint).toBe("https://hourei.2-38.com/mcp");
+    expect(body.mcp.extensions).toContain("io.modelcontextprotocol/skills");
+    expect(body.endpoints.skill).toBe("GET /skill.md");
+    expect(body.endpoints.wellKnownMcp).toBe("GET /.well-known/mcp.json");
+  });
+
+  it("GET /skill.md and GET /SKILL.md return exact SKILL.md bytes with cache headers", async () => {
+    const { app } = createTestApp();
+    const diskSkillMd = readFileSync("skills/hourei-mcp/SKILL.md", "utf8");
+    expect(SKILL_MD).toBe(diskSkillMd);
+
+    for (const path of ["/skill.md", "/SKILL.md"]) {
+      const res = await app.request(path);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+      expect(res.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=86400");
+      expect(res.headers.get("access-control-allow-origin")).toBe("*");
+      expect(await res.text()).toBe(diskSkillMd);
+    }
+  });
+
+  it("GET /.well-known/mcp.json returns MCP & Skills discovery metadata", async () => {
+    const { app } = createTestApp();
+    const res = await app.request("/.well-known/mcp.json");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("application/json");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=3600, s-maxage=86400");
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+
+    const json = await res.json();
+    expect(json).toEqual({
+      name: "hourei-mcp",
+      description: SKILL_FRONTMATTER.description,
+      endpoint: "https://hourei.2-38.com/mcp",
+      transport: "streamable-http",
+      auth: "none",
+      readOnly: true,
+      extensions: ["io.modelcontextprotocol/skills"],
+      skills: [
+        {
+          name: "hourei-mcp",
+          uri: "skill://hourei-mcp/SKILL.md",
+          url: "https://hourei.2-38.com/skill.md",
+        },
+      ],
+      repository: "https://github.com/kandotrun/hourei",
+      tools: [
+        "search_laws",
+        "search_law_text",
+        "get_law_toc",
+        "get_law_article",
+        "get_law_markdown",
+        "get_law_revisions",
+      ],
+    });
   });
 
   it("GET /health returns ok status and open CORS headers", async () => {

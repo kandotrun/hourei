@@ -15,12 +15,33 @@ import {
   TOC_DEFAULT_LIMIT,
   TOC_MAX_LIMIT,
 } from "./parser.ts";
+import {
+  getSkillEntry,
+  SKILL_CACHE_SCOPE,
+  SKILL_FRONTMATTER,
+  SKILL_MD,
+  SKILL_MIME_TYPE,
+  SKILL_TTL_MS,
+  SKILL_URI,
+  SKILLS_EXTENSION_ID,
+} from "./skill.ts";
 import type { EgovLawRevisionsResponse, TocDepth } from "./types.ts";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18"] as const;
 export const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "hourei.2-38.com";
 export const MCP_SERVER_VERSION = "1.0.0";
+
+export const MCP_CAPABILITIES = {
+  tools: {},
+  resources: {},
+  extensions: {
+    [SKILLS_EXTENSION_ID]: {},
+  },
+} as const;
+
+export const MCP_INSTRUCTIONS =
+  "Read-only Japanese Law (e-Gov Law API v2) MCP server. See skill://hourei-mcp/SKILL.md for full workflow; use get_law_toc(query=...) before get_law_article.";
 
 const DEFAULT_SEARCH_LIMIT = 8;
 const MAX_SEARCH_LIMIT = 50;
@@ -565,15 +586,26 @@ async function handleSingleRpc(
         id,
         result: {
           protocolVersion,
-          capabilities: {
-            tools: { listChanged: false },
-          },
+          capabilities: MCP_CAPABILITIES,
           serverInfo: {
             name: MCP_SERVER_NAME,
             version: MCP_SERVER_VERSION,
           },
-          instructions:
-            "Read-only Japanese Law (e-Gov Law API v2) MCP server. Prefer search_laws -> get_law_toc(query) -> get_law_article instead of loading entire large statutes.",
+          instructions: MCP_INSTRUCTIONS,
+        },
+      };
+    }
+
+    case "server/discover": {
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          supportedVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
+          capabilities: MCP_CAPABILITIES,
+          instructions: MCP_INSTRUCTIONS,
+          ttlMs: SKILL_TTL_MS,
+          cacheScope: SKILL_CACHE_SCOPE,
         },
       };
     }
@@ -583,6 +615,115 @@ async function handleSingleRpc(
         jsonrpc: "2.0",
         id,
         result: {},
+      };
+    }
+
+    case "skills/list": {
+      const skill = await getSkillEntry();
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "complete",
+          skills: [skill],
+          ttlMs: SKILL_TTL_MS,
+          cacheScope: SKILL_CACHE_SCOPE,
+        },
+      };
+    }
+
+    case "skills/get": {
+      const uri = typeof params.uri === "string" ? params.uri : undefined;
+      if (uri === undefined) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32602,
+            message: "Invalid params: 'uri' must be a string.",
+          },
+        };
+      }
+      if (uri !== SKILL_URI) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32002,
+            message: `Skill not found: ${uri}`,
+            data: { uri },
+          },
+        };
+      }
+      const skill = await getSkillEntry();
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resultType: "complete",
+          skill,
+          ttlMs: SKILL_TTL_MS,
+          cacheScope: SKILL_CACHE_SCOPE,
+        },
+      };
+    }
+
+    case "resources/list": {
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          resources: [
+            {
+              uri: SKILL_URI,
+              name: SKILL_FRONTMATTER.name,
+              description: SKILL_FRONTMATTER.description,
+              mimeType: SKILL_MIME_TYPE,
+            },
+          ],
+          ttlMs: SKILL_TTL_MS,
+          cacheScope: SKILL_CACHE_SCOPE,
+        },
+      };
+    }
+
+    case "resources/read": {
+      const uri = typeof params.uri === "string" ? params.uri : undefined;
+      if (uri === undefined) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32602,
+            message: "Invalid params: 'uri' must be a string.",
+          },
+        };
+      }
+      if (uri !== SKILL_URI) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32002,
+            message: `Resource not found: ${uri}`,
+            data: { uri },
+          },
+        };
+      }
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          contents: [
+            {
+              uri: SKILL_URI,
+              mimeType: SKILL_MIME_TYPE,
+              text: SKILL_MD,
+            },
+          ],
+          ttlMs: SKILL_TTL_MS,
+          cacheScope: SKILL_CACHE_SCOPE,
+        },
       };
     }
 

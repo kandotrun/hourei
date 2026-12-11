@@ -1,11 +1,19 @@
 ---
 name: hourei-mcp
 description: Query Japanese statutes (e-Gov Law API v2) via the read-only hourei.2-38.com MCP server without overflowing context windows. Use when looking up Japanese laws, specific articles, statutory definitions, or amendment history.
+license: MIT
+metadata:
+  version: "1.0.0"
+  author: "Kan Ninomiya / kandotrun"
 ---
 
 # hourei-mcp（日本の法令検索・条文参照）
 
 `https://hourei.2-38.com/mcp` はデジタル庁 **e-Gov 法令API v2** をラップした認証不要・読み取り専用の Streamable HTTP MCP サーバーです。すべての MCP ツールはトークン効率の高いコンパクト Markdown を返します。
+
+- MCP エンドポイント: `https://hourei.2-38.com/mcp`
+- スキル定義 (`SKILL.md`): `https://hourei.2-38.com/skill.md`
+- MCP ディスカバリ: `https://hourei.2-38.com/.well-known/mcp.json`
 
 ## 基本ワークフロー（コンテキスト節約の鉄則）
 

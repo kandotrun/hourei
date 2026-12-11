@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { buildApiDirectoryJson, renderDocsHtml } from "./docs.ts";
+import { buildApiDirectoryJson, buildWellKnownMcpJson, renderDocsHtml } from "./docs.ts";
 import { ApiError, EGOV_API_BASE, EgovClient, toLawSummary } from "./egov.ts";
 import { handleMcpPost } from "./mcp.ts";
+import { SKILL_CACHE_CONTROL, SKILL_MD } from "./skill.ts";
 import {
   buildTocView,
   extractLawMetadata,
@@ -120,6 +121,30 @@ export function createApp(client: EgovClient = new EgovClient()): Hono {
       ok: true,
       service: "hourei.2-38.com",
       upstream: EGOV_API_BASE,
+    });
+  });
+
+  // HTTP Skill endpoint (same bytes as skills/hourei-mcp/SKILL.md and MCP skill://hourei-mcp/SKILL.md)
+  const serveSkillMd = () =>
+    new Response(SKILL_MD, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Cache-Control": SKILL_CACHE_CONTROL,
+      },
+    });
+
+  app.get("/skill.md", serveSkillMd);
+  app.get("/SKILL.md", serveSkillMd);
+
+  // Well-known MCP discovery document
+  app.get("/.well-known/mcp.json", () => {
+    return new Response(JSON.stringify(buildWellKnownMcpJson(), null, 2), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": SKILL_CACHE_CONTROL,
+      },
     });
   });
 

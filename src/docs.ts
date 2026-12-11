@@ -1,3 +1,51 @@
+import { MCP_TOOLS } from "./mcp.ts";
+import {
+  SKILL_FRONTMATTER,
+  SKILL_HTTP_URL,
+  SKILL_URI,
+  SKILLS_EXTENSION_ID,
+} from "./skill.ts";
+
+export const AGENT_INSTALL_PROMPT = `日本の法令（e-Gov 法令API v2）を参照できるよう、hourei MCP サーバーとスキルを設定してください。
+
+1. Streamable HTTP MCP サーバーを追加:
+   - URL: https://hourei.2-38.com/mcp （認証不要・読み取り専用）
+   - ディスカバリ: https://hourei.2-38.com/.well-known/mcp.json
+2. 利用ガイド（Skill）を登録・参照:
+   - Skills over MCP (SEP-2640): skill://hourei-mcp/SKILL.md
+   - HTTP: https://hourei.2-38.com/skill.md
+   - CLI: npx skills add kandotrun/hourei
+3. 法令を参照するときは search_laws -> get_law_toc(law, query=...) -> get_law_article の順で必要条文だけを取得してください。`;
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function buildWellKnownMcpJson() {
+  return {
+    name: SKILL_FRONTMATTER.name,
+    description: SKILL_FRONTMATTER.description,
+    endpoint: "https://hourei.2-38.com/mcp",
+    transport: "streamable-http",
+    auth: "none",
+    readOnly: true,
+    extensions: [SKILLS_EXTENSION_ID],
+    skills: [
+      {
+        name: SKILL_FRONTMATTER.name,
+        uri: SKILL_URI,
+        url: SKILL_HTTP_URL,
+      },
+    ],
+    repository: "https://github.com/kandotrun/hourei",
+    tools: MCP_TOOLS.map((t) => t.name),
+  };
+}
+
 export function renderDocsHtml(): string {
   return `<!doctype html>
 <html lang="ja">
@@ -5,7 +53,7 @@ export function renderDocsHtml(): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>hourei.2-38.com — 日本の法令 API ＆ MCP サーバー</title>
-  <meta name="description" content="e-Gov 法令API v2 を AI 向け Markdown / JSON と読み取り専用 Streamable HTTP MCP サーバーとして配信するエッジ API。" />
+  <meta name="description" content="e-Gov 法令API v2 を AI 向け Markdown / JSON と読み取り専用 Streamable HTTP MCP サーバー（Skills over MCP / SEP-2640 対応）として配信するエッジ API。" />
   <style>
     :root {
       color-scheme: light dark;
@@ -89,6 +137,31 @@ export function renderDocsHtml(): string {
       margin: 1.1rem 0 0.4rem;
       color: var(--muted);
     }
+    .prompt-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin: 1.1rem 0 0.4rem;
+    }
+    .prompt-header h3 {
+      margin: 0;
+    }
+    .copy-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--fg);
+      border-radius: 6px;
+      padding: 0.25rem 0.7rem;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
     pre {
       margin: 0.4rem 0 1rem;
       padding: 0.9rem 1rem;
@@ -98,6 +171,10 @@ export function renderDocsHtml(): string {
       overflow-x: auto;
       font-size: 0.86rem;
       line-height: 1.55;
+    }
+    pre.wrap {
+      white-space: pre-wrap;
+      word-break: break-word;
     }
     code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -150,6 +227,7 @@ export function renderDocsHtml(): string {
       <p class="lead">e-Gov 法令API v2 を AI 向け Markdown / JSON と読み取り専用 Streamable HTTP MCP サーバーとして配信します。</p>
       <div class="badges">
         <span class="badge">Streamable HTTP MCP</span>
+        <span class="badge">Skills over MCP (SEP-2640)</span>
         <span class="badge">REST JSON / Markdown</span>
         <span class="badge">認証不要・読み取り専用</span>
         <span class="badge">Cloudflare Workers</span>
@@ -188,7 +266,25 @@ export function renderDocsHtml(): string {
     </section>
 
     <section>
-      <h2>REST API エンドポイント</h2>
+      <h2>Skills over MCP (SEP-2640) ＆ エージェント導入</h2>
+      <p>本サーバーは公式拡張 <code>io.modelcontextprotocol/skills</code>（SEP-2640）に対応しており、MCP クライアントから <code>skills/list</code>・<code>skills/get</code>・<code>resources/list</code>・<code>resources/read</code>（および <code>server/discover</code>）で <code>skill://hourei-mcp/SKILL.md</code> を直接取得できます。</p>
+      <ul>
+        <li>HTTP スキル定義: <a href="/skill.md"><code>GET /skill.md</code></a>（<code>https://hourei.2-38.com/skill.md</code>）</li>
+        <li>MCP ディスカバリ: <a href="/.well-known/mcp.json"><code>GET /.well-known/mcp.json</code></a>（<code>https://hourei.2-38.com/.well-known/mcp.json</code>）</li>
+      </ul>
+
+      <h3>Skills CLI でインストール</h3>
+      <pre><code>npx skills add kandotrun/hourei</code></pre>
+
+      <div class="prompt-header">
+        <h3>AI エージェント向け導入プロンプト（コピーしてそのまま貼り付け）</h3>
+        <button type="button" class="copy-btn" data-copy-target="agent-install-prompt">コピー</button>
+      </div>
+      <pre id="agent-install-prompt" class="wrap"><code>${escapeHtml(AGENT_INSTALL_PROMPT)}</code></pre>
+    </section>
+
+    <section>
+      <h2>REST API ＆ ディスカバリエンドポイント</h2>
       <p><code>:id</code> には法令ID（例: <code>323AC0000000138</code>）、法令番号、または法令名・略称（例: <code>旅館業法</code>, <code>個人情報保護法</code>）をそのまま指定できます。<code>.md</code> 拡張子または <code>Accept: text/markdown</code> で Markdown を返します。</p>
       <table>
         <thead>
@@ -201,6 +297,8 @@ export function renderDocsHtml(): string {
           <tr><td><code>GET /v1/laws/:id/toc</code></td><td>コンパクトな目次 JSON（<code>?format=md</code> で Markdown、<code>?query=&amp;depth=&amp;offset=&amp;limit=</code> 対応）</td></tr>
           <tr><td><code>GET /v1/laws/:id/articles/:selector</code></td><td>特定条文の抽出（<code>:selector.md</code> で Markdown）</td></tr>
           <tr><td><code>GET /v1/laws/:id/revisions</code></td><td>改正履歴 JSON（<code>?limit=</code> 対応）</td></tr>
+          <tr><td><code>GET /skill.md</code></td><td>エージェント向けスキル定義 Markdown（<code>GET /SKILL.md</code> も同内容）</td></tr>
+          <tr><td><code>GET /.well-known/mcp.json</code></td><td>MCP サーバー・スキルディスカバリ JSON</td></tr>
           <tr><td><code>GET /health</code></td><td>ヘルスチェック JSON</td></tr>
         </tbody>
       </table>
@@ -223,13 +321,41 @@ curl -s "https://hourei.2-38.com/v1/laws/%E6%97%85%E9%A4%A8%E6%A5%AD%E6%B3%95/ar
 curl -s "https://hourei.2-38.com/v1/laws/323AC0000000138.md?offset=0&amp;limit=20"
 
 # 改正履歴を取得
-curl -s "https://hourei.2-38.com/v1/laws/323AC0000000138/revisions?limit=5"</code></pre>
+curl -s "https://hourei.2-38.com/v1/laws/323AC0000000138/revisions?limit=5"
+
+# スキル定義・MCP ディスカバリを取得
+curl -s "https://hourei.2-38.com/skill.md"
+curl -s "https://hourei.2-38.com/.well-known/mcp.json"</code></pre>
     </section>
 
     <footer>
       <p>出典: デジタル庁 <a href="https://laws.e-gov.go.jp/" target="_blank" rel="noopener noreferrer">e-Gov 法令検索</a>（e-Gov 法令API Version 2）のデータを加工して提供しています。ソースコード: <a href="https://github.com/kandotrun/hourei" target="_blank" rel="noopener noreferrer">kandotrun/hourei</a></p>
     </footer>
   </main>
+  <script>
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const targetId = btn.getAttribute("data-copy-target");
+        const el = targetId ? document.getElementById(targetId) : null;
+        if (!el) return;
+        try {
+          await navigator.clipboard.writeText(el.innerText);
+          const original = btn.textContent;
+          btn.textContent = "コピーしました";
+          setTimeout(() => { btn.textContent = original; }, 1800);
+        } catch {
+          // Fallback: select text
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const sel = window.getSelection();
+          if (sel) {
+            sel.removeAllRanges();
+            sel.addRange(range);
+          }
+        }
+      });
+    });
+  </script>
 </body>
 </html>
 `;
@@ -245,17 +371,20 @@ export function buildApiDirectoryJson() {
       endpoint: "https://hourei.2-38.com/mcp",
       transport: "streamable-http",
       readOnly: true,
-      tools: [
-        "search_laws",
-        "search_law_text",
-        "get_law_toc",
-        "get_law_article",
-        "get_law_markdown",
-        "get_law_revisions",
+      extensions: [SKILLS_EXTENSION_ID],
+      skills: [
+        {
+          name: SKILL_FRONTMATTER.name,
+          uri: SKILL_URI,
+          url: SKILL_HTTP_URL,
+        },
       ],
+      tools: MCP_TOOLS.map((t) => t.name),
     },
     endpoints: {
       health: "GET /health",
+      skill: "GET /skill.md",
+      wellKnownMcp: "GET /.well-known/mcp.json",
       searchLaws: "GET /v1/laws?q={title}&type={law_type}&category={category_cd}&limit=20&offset=0",
       searchKeyword: "GET /v1/keyword?q={keyword}&type={law_type}&limit=20&offset=0",
       law: "GET /v1/laws/{id}[.md|.json]?offset=0&limit=30",
