@@ -177,12 +177,12 @@ export function renderDocsHtml(): string {
           <tr><th>ツール名</th><th>説明</th></tr>
         </thead>
         <tbody>
-          <tr><td><code>search_laws</code></td><td>法令名・略称で法令を検索（<code>query</code>, <code>law_type?</code>, <code>limit?</code>, <code>offset?</code>）</td></tr>
-          <tr><td><code>search_law_text</code></td><td>条文全文のキーワード検索（<code>keyword</code>, <code>law_type?</code>, <code>limit?</code>, <code>offset?</code>）</td></tr>
-          <tr><td><code>get_law_toc</code></td><td>法令のメタデータと章・節・条文目次を取得（<code>law</code>）</td></tr>
+          <tr><td><code>search_laws</code></td><td>法令名・略称で法令を検索（<code>query</code>, <code>law_type?</code>, <code>limit?</code>[既定8], <code>offset?</code>）</td></tr>
+          <tr><td><code>search_law_text</code></td><td>条文全文のキーワード検索（<code>keyword</code>, <code>law_type?</code>, <code>limit?</code>[既定8], <code>offset?</code>）</td></tr>
+          <tr><td><code>get_law_toc</code></td><td>法令のコンパクト目次を取得（<code>law</code>, <code>query?</code>, <code>depth?</code>[auto/chapters/articles], <code>offset?</code>, <code>limit?</code>）。80条超の大規模法令は自動で章節構成のみ返却</td></tr>
           <tr><td><code>get_law_article</code></td><td>特定条文を Markdown で取得（<code>6</code>, <code>第6条の2</code>, <code>第六条の二</code>, <code>1-3</code>, <code>1,3,6_2</code> 等に対応）</td></tr>
           <tr><td><code>get_law_markdown</code></td><td>法令本文をページ分割 Markdown で取得（既定 30 条ずつ）</td></tr>
-          <tr><td><code>get_law_revisions</code></td><td>法令の改正履歴一覧を取得（<code>law</code>, <code>limit?</code>）</td></tr>
+          <tr><td><code>get_law_revisions</code></td><td>法令の改正履歴一覧を取得（<code>law</code>, <code>limit?</code>[既定10]）</td></tr>
         </tbody>
       </table>
     </section>
@@ -198,7 +198,7 @@ export function renderDocsHtml(): string {
           <tr><td><code>GET /v1/laws</code></td><td>法令検索（<code>?q=&amp;type=&amp;category=&amp;limit=20&amp;offset=0</code>）</td></tr>
           <tr><td><code>GET /v1/keyword</code></td><td>条文全文キーワード検索（<code>?q=&amp;type=&amp;limit=20&amp;offset=0</code>）</td></tr>
           <tr><td><code>GET /v1/laws/:id</code></td><td>法令メタデータ・目次・条文 JSON（<code>:id.md</code> で Markdown、<code>?offset=&amp;limit=</code> 対応）</td></tr>
-          <tr><td><code>GET /v1/laws/:id/toc</code></td><td>コンパクトな目次 JSON（<code>?format=md</code> で Markdown）</td></tr>
+          <tr><td><code>GET /v1/laws/:id/toc</code></td><td>コンパクトな目次 JSON（<code>?format=md</code> で Markdown、<code>?query=&amp;depth=&amp;offset=&amp;limit=</code> 対応）</td></tr>
           <tr><td><code>GET /v1/laws/:id/articles/:selector</code></td><td>特定条文の抽出（<code>:selector.md</code> で Markdown）</td></tr>
           <tr><td><code>GET /v1/laws/:id/revisions</code></td><td>改正履歴 JSON（<code>?limit=</code> 対応）</td></tr>
           <tr><td><code>GET /health</code></td><td>ヘルスチェック JSON</td></tr>
@@ -259,7 +259,7 @@ export function buildApiDirectoryJson() {
       searchLaws: "GET /v1/laws?q={title}&type={law_type}&category={category_cd}&limit=20&offset=0",
       searchKeyword: "GET /v1/keyword?q={keyword}&type={law_type}&limit=20&offset=0",
       law: "GET /v1/laws/{id}[.md|.json]?offset=0&limit=30",
-      toc: "GET /v1/laws/{id}/toc[?format=md]",
+      toc: "GET /v1/laws/{id}/toc[?format=md&query={q}&depth=auto|chapters|articles&offset=0&limit=80]",
       articles: "GET /v1/laws/{id}/articles/{selector}[.md|.json]",
       revisions: "GET /v1/laws/{id}/revisions[?limit=20]",
       mcp: "POST /mcp",

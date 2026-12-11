@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildTocView,
   extractInlineText,
   extractToc,
   findArticles,
   parseJapaneseNumber,
   renderLawMarkdown,
   renderTocMarkdown,
+  renderTocViewMarkdown,
 } from "../src/parser.ts";
-import { SAMPLE_RYOKAN_LAW_DATA } from "./fixtures.ts";
+import { SAMPLE_LARGE_CIVIL_CODE_DATA, SAMPLE_RYOKAN_LAW_DATA } from "./fixtures.ts";
 
 describe("parseJapaneseNumber", () => {
   it("parses Arabic, full-width, and Kanji numerals", () => {
@@ -144,5 +146,59 @@ describe("findArticles flexible selectors", () => {
     const suppl2 = findArticles(SAMPLE_RYOKAN_LAW_DATA, "suppl:1");
     expect(suppl2).toHaveLength(1);
     expect(suppl2[0].provision).toBe("suppl");
+  });
+});
+
+describe("buildTocView and renderTocViewMarkdown", () => {
+  it("switches large laws (>80 articles) to structure-only chapters mode in auto depth", () => {
+    const toc = extractToc(SAMPLE_LARGE_CIVIL_CODE_DATA);
+    expect(toc.totalArticles).toBeGreaterThan(80);
+
+    const view = buildTocView(toc);
+    expect(view.mode).toBe("chapters");
+    expect(view.articles).toEqual([]);
+
+    const md = renderTocViewMarkdown(view);
+    expect(md.length).toBeLessThan(4000);
+    expect(md).toContain("# 民法 (`129AC0000000089`) 目次（章節構成）");
+    expect(md).toContain("## 第一編 総則 (第1条〜第174条)");
+    expect(md).toContain("## 第三編 債権 (第399条〜第724条の2)");
+    expect(md).toContain("- 第五章 不法行為 (第709条〜第724条の2)");
+    expect(md).toContain("## 附則（5改正・計10条）");
+    expect(md).toContain('query="不法行為"');
+    expect(md).toContain('depth="articles"');
+    // Does not dump individual articles in chapters mode
+    expect(md).not.toContain("- 第709条（不法行為による損害賠償）");
+  });
+
+  it("filters large law TOC by query in auto mode and returns compact 1-line-per-article Markdown", () => {
+    const toc = extractToc(SAMPLE_LARGE_CIVIL_CODE_DATA);
+    const view = buildTocView(toc, { query: "不法行為" });
+    expect(view.mode).toBe("articles");
+    expect(view.matchedArticles).toBe(5);
+    expect(view.articles.map((a) => a.num)).toEqual(["709", "710", "715", "724", "724_2"]);
+
+    const md = renderTocViewMarkdown(view);
+    expect(md).toContain("## 第三編 債権 > 第五章 不法行為");
+    expect(md).toContain("- 第709条（不法行為による損害賠償）");
+    expect(md).toContain("- 第724条の2（人の生命又は身体を害する不法行為による損害賠償請求権の消滅時効）");
+    expect(md).not.toContain("- 第1条");
+  });
+
+  it("supports explicit depth=articles with offset/limit pagination and depth=chapters on small laws", () => {
+    const largeToc = extractToc(SAMPLE_LARGE_CIVIL_CODE_DATA);
+    const page = buildTocView(largeToc, { depth: "articles", offset: 10, limit: 15 });
+    expect(page.mode).toBe("articles");
+    expect(page.articles).toHaveLength(15);
+    expect(page.nextOffset).toBe(25);
+    const pageMd = renderTocViewMarkdown(page);
+    expect(pageMd).toContain("offset=25");
+
+    const smallToc = extractToc(SAMPLE_RYOKAN_LAW_DATA);
+    const smallChapters = buildTocView(smallToc, { depth: "chapters" });
+    expect(smallChapters.mode).toBe("chapters");
+    const smallChaptersMd = renderTocViewMarkdown(smallChapters);
+    expect(smallChaptersMd).toContain("## 第一章 総則 (第1条〜第2条)");
+    expect(smallChaptersMd).toContain("- 第一節 宿泊者名簿 (第6条〜第709条)");
   });
 });

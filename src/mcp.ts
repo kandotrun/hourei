@@ -1,20 +1,35 @@
-import { ApiError, type EgovClient, toLawSummary } from "./egov.ts";
 import {
+  ApiError,
+  type EgovClient,
+  type SearchKeywordResult,
+  type SearchLawsResult,
+} from "./egov.ts";
+import {
+  buildTocView,
   extractLawMetadata,
   extractToc,
   findArticles,
   renderArticlesMarkdown,
   renderLawMarkdown,
+  renderTocViewMarkdown,
+  TOC_DEFAULT_LIMIT,
+  TOC_MAX_LIMIT,
 } from "./parser.ts";
+import type { EgovLawRevisionsResponse, TocDepth } from "./types.ts";
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ["2024-11-05", "2025-03-26", "2025-06-18"] as const;
 export const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_NAME = "hourei.2-38.com";
 export const MCP_SERVER_VERSION = "1.0.0";
 
+const DEFAULT_SEARCH_LIMIT = 8;
+const MAX_SEARCH_LIMIT = 50;
+const DEFAULT_REVISIONS_LIMIT = 10;
+const MAX_REVISIONS_LIMIT = 100;
 const DEFAULT_MARKDOWN_LIMIT = 30;
 const MAX_MARKDOWN_LIMIT = 100;
 const MAX_MARKDOWN_CHARS = 40000;
+const MAX_SNIPPET_CHARS = 180;
 
 interface JsonRpcRequest {
   jsonrpc: string;
@@ -40,200 +55,232 @@ interface McpToolDefinition {
   inputSchema: Record<string, unknown>;
   annotations: {
     readOnlyHint: boolean;
-    destructiveHint: boolean;
-    idempotentHint: boolean;
     openWorldHint: boolean;
   };
 }
 
 const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
   openWorldHint: true,
 } as const;
+
+const LAW_TYPE_ENUM = [
+  "Constitution",
+  "Act",
+  "CabinetOrder",
+  "ImperialOrder",
+  "MinisterialOrdinance",
+  "Rule",
+  "Misc",
+] as const;
 
 export const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: "search_laws",
-    description:
-      "Search Japanese laws by title or abbreviation via e-Gov Law API v2. Use this first to discover law_id and official titles.",
+    description: "Search Japanese laws by title/abbrev.",
     inputSchema: {
       type: "object",
       properties: {
-        query: {
-          type: "string",
-          description: "Law title or abbreviation to search (e.g. '旅館業法', '個人情報保護法', '民法').",
-        },
-        law_type: {
-          type: "string",
-          enum: [
-            "Constitution",
-            "Act",
-            "CabinetOrder",
-            "ImperialOrder",
-            "MinisterialOrdinance",
-            "Rule",
-            "Misc",
-          ],
-          description: "Optional filter by Japanese law type (e.g. 'Act', 'CabinetOrder').",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 50,
-          default: 10,
-          description: "Maximum number of results to return (default 10, max 50).",
-        },
-        offset: {
-          type: "integer",
-          minimum: 0,
-          default: 0,
-          description: "Pagination offset (default 0).",
-        },
+        query: { type: "string" },
+        law_type: { type: "string", enum: [...LAW_TYPE_ENUM] },
+        limit: { type: "integer" },
+        offset: { type: "integer" },
       },
       required: ["query"],
-      additionalProperties: false,
     },
     annotations: { ...READ_ONLY_ANNOTATIONS },
   },
   {
     name: "search_law_text",
-    description:
-      "Full-text keyword search across Japanese statutes via e-Gov Law API v2. Returns matching laws and highlighted Markdown snippets.",
+    description: "Full-text keyword search in Japanese statutes.",
     inputSchema: {
       type: "object",
       properties: {
-        keyword: {
-          type: "string",
-          description: "Keyword or phrase to search within statute text (e.g. '宿泊者名簿', '善管注意義務').",
-        },
-        law_type: {
-          type: "string",
-          enum: [
-            "Constitution",
-            "Act",
-            "CabinetOrder",
-            "ImperialOrder",
-            "MinisterialOrdinance",
-            "Rule",
-            "Misc",
-          ],
-          description: "Optional filter by Japanese law type.",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 50,
-          default: 10,
-          description: "Maximum number of laws to return (default 10, max 50).",
-        },
-        offset: {
-          type: "integer",
-          minimum: 0,
-          default: 0,
-          description: "Pagination offset (default 0).",
-        },
+        keyword: { type: "string" },
+        law_type: { type: "string" },
+        limit: { type: "integer" },
+        offset: { type: "integer" },
       },
       required: ["keyword"],
-      additionalProperties: false,
     },
     annotations: { ...READ_ONLY_ANNOTATIONS },
   },
   {
     name: "get_law_toc",
-    description:
-      "Get compact metadata and table of contents (chapters, sections, article numbers and captions) for a Japanese law. Call this before fetching articles to locate exact article numbers without loading the full statute.",
+    description: "Get law TOC; pass query before get_law_article to find article numbers.",
     inputSchema: {
       type: "object",
       properties: {
-        law: {
-          type: "string",
-          description:
-            "Law identifier (law_id like '323AC0000000138', law_num, or Japanese law title like '旅館業法' or '個人情報保護法').",
-        },
+        law: { type: "string", description: "law_id or title" },
+        query: { type: "string", description: "Filter headings/captions" },
+        depth: { type: "string", enum: ["auto", "chapters", "articles"] },
+        offset: { type: "integer" },
+        limit: { type: "integer" },
       },
       required: ["law"],
-      additionalProperties: false,
     },
     annotations: { ...READ_ONLY_ANNOTATIONS },
   },
   {
     name: "get_law_article",
-    description:
-      "Fetch one or more specific articles of a Japanese law as clean Markdown. Supports flexible selectors such as '6', '第6条', '第六条', '6_2', '6-2', '第6条の2', ranges '1-5' / '1..5', or comma lists '1,3,6_2'.",
+    description: "Fetch article(s) as Markdown; call get_law_toc first.",
     inputSchema: {
       type: "object",
       properties: {
-        law: {
-          type: "string",
-          description: "Law identifier (law_id, law_num, or Japanese law title like '旅館業法').",
-        },
-        article: {
-          type: "string",
-          description: "Article selector (e.g. '6', '6_2', '1-3', '第6条の2', '第六条の二', '1,3,6_2').",
-        },
+        law: { type: "string" },
+        article: { type: "string", description: "6, 6_2, 第6条の2, 1-5, 1,3, 附則第1条" },
       },
       required: ["law", "article"],
-      additionalProperties: false,
     },
     annotations: { ...READ_ONLY_ANNOTATIONS },
   },
   {
     name: "get_law_markdown",
-    description:
-      "Fetch a paginated slice of a Japanese law rendered as clean Markdown (defaults to first 30 articles with pagination metadata so large statutes never overflow context). Prefer get_law_toc + get_law_article for targeted lookup.",
+    description: "Paginated law Markdown (30/page). Prefer get_law_toc + get_law_article.",
     inputSchema: {
       type: "object",
       properties: {
-        law: {
-          type: "string",
-          description: "Law identifier (law_id, law_num, or Japanese law title like '旅館業法').",
-        },
-        offset: {
-          type: "integer",
-          minimum: 0,
-          default: 0,
-          description: "Zero-based article index to start from (default 0).",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: MAX_MARKDOWN_LIMIT,
-          default: DEFAULT_MARKDOWN_LIMIT,
-          description: "Number of articles to include (default 30, max 100).",
-        },
+        law: { type: "string" },
+        offset: { type: "integer" },
+        limit: { type: "integer" },
       },
       required: ["law"],
-      additionalProperties: false,
     },
     annotations: { ...READ_ONLY_ANNOTATIONS },
   },
   {
     name: "get_law_revisions",
-    description:
-      "Get the amendment / revision history of a Japanese law including enforcement dates, amendment law numbers, and revision IDs.",
+    description: "Get law amendment history & enforcement dates.",
     inputSchema: {
       type: "object",
       properties: {
-        law: {
-          type: "string",
-          description: "Law identifier (law_id, law_num, or Japanese law title like '旅館業法').",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 100,
-          default: 20,
-          description: "Maximum number of revisions to return (default 20, max 100).",
-        },
+        law: { type: "string" },
+        limit: { type: "integer" },
       },
       required: ["law"],
-      additionalProperties: false,
     },
     annotations: { ...READ_ONLY_ANNOTATIONS },
   },
 ];
+
+function formatRepealTag(repealStatus: string | null | undefined): string {
+  if (!repealStatus || repealStatus === "None") return "";
+  return repealStatus === "Repeal" ? " [廃止]" : ` [${repealStatus}]`;
+}
+
+export function formatSearchLawsMarkdown(res: SearchLawsResult): string {
+  if (res.laws.length === 0) {
+    return "検索結果: 0件（該当する法令は見つかりませんでした）\n";
+  }
+  const start = res.offset + 1;
+  const end = res.offset + res.laws.length;
+  const lines: string[] = [`検索結果: 全${res.totalCount}件（${start}〜${end}件表示）`, ""];
+  for (const law of res.laws) {
+    const parts = [`${law.title} (\`${law.lawId}\`)`, law.lawType];
+    if (law.enforcementDate) parts.push(`施行: ${law.enforcementDate}`);
+    if (law.abbrev) parts.push(`略称: ${law.abbrev}`);
+    lines.push(`- ${parts.join(" | ")}${formatRepealTag(law.repealStatus)}`);
+  }
+  if (res.nextOffset !== null) {
+    lines.push("", `> 続きあり: offset=${res.nextOffset}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+function cleanSnippetText(raw: string, maxLen = MAX_SNIPPET_CHARS): string {
+  const cleaned = raw
+    .replace(/<[^>]+>/g, "")
+    .replace(/[\s\u3000]+/g, " ")
+    .trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  let cut = cleaned.slice(0, maxLen - 1).trimEnd();
+  if (cut.endsWith("*") && !cut.endsWith("**")) {
+    cut = cut.slice(0, -1).trimEnd();
+  }
+  const boldCount = (cut.match(/\*\*/g) ?? []).length;
+  if (boldCount % 2 === 1) {
+    cut += "**";
+  }
+  return `${cut}…`;
+}
+
+export function formatSearchLawTextMarkdown(res: SearchKeywordResult): string {
+  if (res.items.length === 0) {
+    return `全文検索「${res.keyword}」: 0件（該当なし）\n`;
+  }
+  const lines: string[] = [
+    `全文検索「${res.keyword}」: 全${res.totalCount}件（${res.items.length}法令・${res.sentenceCount}箇所）`,
+    "",
+  ];
+  for (const item of res.items) {
+    const repeal = formatRepealTag(item.law.repealStatus);
+    lines.push(`- **${item.law.title}** (\`${item.law.lawId}\`) | ${item.law.lawType}${repeal}`);
+    for (const s of item.snippets) {
+      const snippet = cleanSnippetText(s.markdown || s.text);
+      if (!snippet) continue;
+      const posPrefix = /suppl/i.test(s.position) ? "[附則] " : "";
+      lines.push(`  - ${posPrefix}${snippet}`);
+    }
+  }
+  if (res.nextOffset !== null) {
+    lines.push("", `> 続きあり: offset=${res.nextOffset}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+export function formatRevisionsMarkdown(
+  data: EgovLawRevisionsResponse,
+  limit: number,
+): string {
+  const all = data.revisions ?? [];
+  const sliced = all.slice(0, limit);
+  const title = all[0]?.law_title || data.law_info.law_num || data.law_info.law_id;
+  const lawId = data.law_info.law_id;
+
+  const lines: string[] = [
+    `# ${title} (\`${lawId}\`) 改正履歴（全${all.length}件中 ${sliced.length}件表示）`,
+    "",
+  ];
+
+  if (sliced.length === 0) {
+    lines.push("改正履歴は見つかりませんでした。");
+    return lines.join("\n") + "\n";
+  }
+
+  for (const rev of sliced) {
+    const parts = [`施行 ${rev.amendment_enforcement_date || "-"}`];
+    if (rev.amendment_promulgate_date) parts.push(`公布 ${rev.amendment_promulgate_date}`);
+    if (rev.amendment_law_num) parts.push(rev.amendment_law_num);
+    parts.push(`\`${rev.law_revision_id}\``);
+
+    let tag = "";
+    if (rev.current_revision_status === "CurrentEnforced") tag += " [現行]";
+    else if (rev.current_revision_status === "UnEnforced") tag += " [未施行]";
+    tag += formatRepealTag(rev.repeal_status);
+
+    lines.push(`- ${parts.join(" | ")}${tag}`);
+  }
+
+  if (all.length > sliced.length) {
+    lines.push("", `> 他 ${all.length - sliced.length} 件（limit で調整可）`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+function readOptionalTocDepth(args: Record<string, unknown>, key: string): TocDepth | undefined {
+  const val = readOptionalString(args, key);
+  if (val === undefined) return undefined;
+  if (val === "auto" || val === "chapters" || val === "articles") {
+    return val;
+  }
+  throw new ApiError({
+    status: 400,
+    code: "invalid_arguments",
+    message: `Argument "${key}" must be one of "auto", "chapters", or "articles".`,
+    retryable: false,
+    hint: `Pass depth="auto", "chapters", or "articles", or omit it.`,
+  });
+}
 
 function readRequiredString(args: Record<string, unknown>, key: string): string {
   const val = args[key];
@@ -296,32 +343,37 @@ async function executeTool(
       case "search_laws": {
         const query = readRequiredString(rawArgs, "query");
         const lawType = readOptionalString(rawArgs, "law_type");
-        const limit = readOptionalInt(rawArgs, "limit", 10, 1, 50);
+        const limit = readOptionalInt(rawArgs, "limit", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT);
         const offset = readOptionalInt(rawArgs, "offset", 0, 0, 10000);
         const res = await client.searchLaws({ query, lawType, limit, offset });
         return {
-          content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+          content: [{ type: "text", text: formatSearchLawsMarkdown(res) }],
         };
       }
 
       case "search_law_text": {
         const keyword = readRequiredString(rawArgs, "keyword");
         const lawType = readOptionalString(rawArgs, "law_type");
-        const limit = readOptionalInt(rawArgs, "limit", 10, 1, 50);
+        const limit = readOptionalInt(rawArgs, "limit", DEFAULT_SEARCH_LIMIT, 1, MAX_SEARCH_LIMIT);
         const offset = readOptionalInt(rawArgs, "offset", 0, 0, 10000);
         const res = await client.searchKeyword({ keyword, lawType, limit, offset });
         return {
-          content: [{ type: "text", text: JSON.stringify(res, null, 2) }],
+          content: [{ type: "text", text: formatSearchLawTextMarkdown(res) }],
         };
       }
 
       case "get_law_toc": {
         const lawInput = readRequiredString(rawArgs, "law");
+        const query = readOptionalString(rawArgs, "query");
+        const depth = readOptionalTocDepth(rawArgs, "depth");
+        const offset = readOptionalInt(rawArgs, "offset", 0, 0, 100000);
+        const limit = readOptionalInt(rawArgs, "limit", TOC_DEFAULT_LIMIT, 1, TOC_MAX_LIMIT);
         const resolved = await client.resolveLawId(lawInput);
         const data = await client.getLawData(resolved.lawId);
         const toc = extractToc(data);
+        const view = buildTocView(toc, { query, depth, offset, limit });
         return {
-          content: [{ type: "text", text: JSON.stringify(toc, null, 2) }],
+          content: [{ type: "text", text: renderTocViewMarkdown(view) }],
         };
       }
 
@@ -394,47 +446,17 @@ async function executeTool(
 
       case "get_law_revisions": {
         const lawInput = readRequiredString(rawArgs, "law");
-        const limit = readOptionalInt(rawArgs, "limit", 20, 1, 100);
+        const limit = readOptionalInt(
+          rawArgs,
+          "limit",
+          DEFAULT_REVISIONS_LIMIT,
+          1,
+          MAX_REVISIONS_LIMIT,
+        );
         const resolved = await client.resolveLawId(lawInput);
         const data = await client.getLawRevisions(resolved.lawId);
-        const revisions = (data.revisions ?? []).slice(0, limit).map((rev) => ({
-          lawRevisionId: rev.law_revision_id,
-          title: rev.law_title,
-          enforcementDate: rev.amendment_enforcement_date || null,
-          promulgateDate: rev.amendment_promulgate_date || null,
-          amendmentLawId: rev.amendment_law_id || null,
-          amendmentLawNum: rev.amendment_law_num || null,
-          amendmentLawTitle: rev.amendment_law_title || null,
-          currentRevisionStatus: rev.current_revision_status || null,
-          repealStatus: rev.repeal_status || null,
-          updated: rev.updated || null,
-        }));
-
-        const latestRev = data.revisions?.[0];
-        const summary = latestRev
-          ? toLawSummary(data.law_info, latestRev)
-          : {
-              lawId: data.law_info.law_id,
-              lawNum: data.law_info.law_num,
-              lawType: data.law_info.law_type,
-            };
-
         return {
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify(
-                {
-                  law: summary,
-                  totalRevisions: data.revisions?.length ?? 0,
-                  returnedRevisions: revisions.length,
-                  revisions,
-                },
-                null,
-                2,
-              ),
-            },
-          ],
+          content: [{ type: "text", text: formatRevisionsMarkdown(data, limit) }],
         };
       }
 
@@ -551,7 +573,7 @@ async function handleSingleRpc(
             version: MCP_SERVER_VERSION,
           },
           instructions:
-            "Read-only Japanese Law (e-Gov Law API v2) MCP server. Prefer search_laws -> get_law_toc -> get_law_article instead of loading entire large statutes.",
+            "Read-only Japanese Law (e-Gov Law API v2) MCP server. Prefer search_laws -> get_law_toc(query) -> get_law_article instead of loading entire large statutes.",
         },
       };
     }

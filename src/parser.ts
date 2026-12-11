@@ -5,9 +5,12 @@ import type {
   EgovLawDataResponse,
   LawMetadata,
   LawToc,
+  LawTocView,
   ParsedArticle,
   TocArticleEntry,
   TocHeading,
+  TocSectionSummary,
+  TocViewOptions,
 } from "./types.ts";
 
 export function isAstElement(node: EgovAstNode | undefined | null): node is EgovAstElement {
@@ -511,6 +514,344 @@ export function extractToc(lawData: EgovLawDataResponse): LawToc {
     headings: parsed.headings,
     articles: tocArticles,
   };
+}
+
+export const TOC_AUTO_CHAPTERS_THRESHOLD = 80;
+export const TOC_DEFAULT_LIMIT = 80;
+export const TOC_MAX_LIMIT = 200;
+const TOC_CHAPTERS_TARGET_BODY_CHARS = 3500;
+
+function normalizeSpace(text: string): string {
+  return text.replace(/[\s\u3000]+/g, " ").trim();
+}
+
+function normalizeForSearch(text: string): string {
+  return normalizeSpace(
+    text.replace(/[０-９Ａ-Ｚａ-ｚ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0)),
+  ).toLowerCase();
+}
+
+function formatSingleArticleNum(rawNum: string): string | null {
+  const trimmed = rawNum.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split("_");
+  if (parts.every((p) => /^\d+$/.test(p))) {
+    return parts.length === 1 ? `第${parts[0]}条` : `第${parts[0]}条の${parts.slice(1).join("の")}`;
+  }
+  return null;
+}
+
+export function formatCompactArticleNum(
+  num: string,
+  fallbackTitle: string,
+  provision: "main" | "suppl" = "main",
+): string {
+  const prefix = provision === "suppl" ? "附則" : "";
+  const trimmed = num.trim();
+
+  if (trimmed.includes(":")) {
+    const [startRaw, endRaw] = trimmed.split(":");
+    const startLabel = formatSingleArticleNum(startRaw);
+    const endLabel = formatSingleArticleNum(endRaw);
+    if (startLabel && endLabel) {
+      return `${prefix}${startLabel}〜${endLabel}`;
+    }
+  }
+
+  const single = formatSingleArticleNum(trimmed);
+  if (single) {
+    return `${prefix}${single}`;
+  }
+
+  const fallback = normalizeSpace(fallbackTitle);
+  if (!fallback) return prefix ? `${prefix}条` : "";
+  if (provision === "suppl" && !fallback.startsWith("附則")) {
+    return `附則${fallback}`;
+  }
+  return fallback;
+}
+
+export function formatArticleRange(first: TocArticleEntry, last: TocArticleEntry): string {
+  const startNum = first.num.includes(":") ? first.num.split(":")[0] : first.num;
+  const endNum = last.num.includes(":") ? last.num.split(":")[1] : last.num;
+
+  const start = formatCompactArticleNum(startNum, first.title, first.provision);
+  const end = formatCompactArticleNum(endNum, last.title, last.provision);
+
+  if (start === end) return start;
+  if (first.provision === "suppl" && last.provision === "suppl" && end.startsWith("附則")) {
+    return `${start}〜${end.slice(2)}`;
+  }
+  return `${start}〜${end}`;
+}
+
+function articleMatchesQuery(article: TocArticleEntry, normQuery: string): boolean {
+  if (article.caption && normalizeForSearch(article.caption).includes(normQuery)) return true;
+  if (article.title && normalizeForSearch(article.title).includes(normQuery)) return true;
+  if (article.num && normalizeForSearch(article.num).includes(normQuery)) return true;
+  const compactNum = formatCompactArticleNum(article.num, article.title, article.provision);
+  if (normalizeForSearch(compactNum).includes(normQuery)) return true;
+  if (article.path.length > 0) {
+    for (const seg of article.path) {
+      if (normalizeForSearch(seg).includes(normQuery)) return true;
+    }
+    if (normalizeForSearch(article.path.join(" > ")).includes(normQuery)) return true;
+  }
+  return false;
+}
+
+function buildSectionSummaries(articles: TocArticleEntry[]): TocSectionSummary[] {
+  const summaries: TocSectionSummary[] = [];
+  for (const article of articles) {
+    const normPath = article.path.map(normalizeSpace).filter(Boolean);
+    const key = `${article.provision}:${normPath.join("\0")}`;
+    const prev = summaries[summaries.length - 1];
+    const prevKey = prev ? `${prev.provision}:${prev.path.join("\0")}` : null;
+    if (prev && prevKey === key) {
+      const endNum = article.num.includes(":") ? article.num.split(":")[1] : article.num;
+      prev.lastArticle = formatCompactArticleNum(endNum, article.title, article.provision);
+      prev.articleCount += 1;
+    } else {
+      const startNum = article.num.includes(":") ? article.num.split(":")[0] : article.num;
+      const endNum = article.num.includes(":") ? article.num.split(":")[1] : article.num;
+      summaries.push({
+        path: normPath,
+        firstArticle: formatCompactArticleNum(startNum, article.title, article.provision),
+        lastArticle: formatCompactArticleNum(endNum, article.title, article.provision),
+        articleCount: 1,
+        provision: article.provision,
+      });
+    }
+  }
+  return summaries;
+}
+
+export function buildTocView(toc: LawToc, options: TocViewOptions = {}): LawTocView {
+  const query = options.query?.trim() || null;
+  const depth = options.depth ?? "auto";
+  const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+  const limit = Math.max(
+    1,
+    Math.min(TOC_MAX_LIMIT, Math.trunc(options.limit ?? TOC_DEFAULT_LIMIT)),
+  );
+
+  const mode: "chapters" | "articles" =
+    depth === "chapters"
+      ? "chapters"
+      : depth === "articles"
+        ? "articles"
+        : !query && toc.totalArticles > TOC_AUTO_CHAPTERS_THRESHOLD
+          ? "chapters"
+          : "articles";
+
+  const allMatchedArticles = query
+    ? toc.articles.filter((a) => articleMatchesQuery(a, normalizeForSearch(query)))
+    : toc.articles;
+
+  const sections = buildSectionSummaries(allMatchedArticles);
+
+  if (mode === "chapters") {
+    return {
+      law: toc.law,
+      totalArticles: toc.totalArticles,
+      mainArticles: toc.mainArticles,
+      supplArticles: toc.supplArticles,
+      mode,
+      query,
+      matchedArticles: allMatchedArticles.length,
+      offset: 0,
+      limit,
+      nextOffset: null,
+      headings: toc.headings,
+      sections,
+      articles: [],
+      allMatchedArticles,
+    };
+  }
+
+  const pageArticles = allMatchedArticles.slice(offset, offset + limit);
+  const nextOffset =
+    offset + pageArticles.length < allMatchedArticles.length ? offset + pageArticles.length : null;
+
+  return {
+    law: toc.law,
+    totalArticles: toc.totalArticles,
+    mainArticles: toc.mainArticles,
+    supplArticles: toc.supplArticles,
+    mode,
+    query,
+    matchedArticles: allMatchedArticles.length,
+    offset,
+    limit,
+    nextOffset,
+    headings: toc.headings,
+    sections,
+    articles: pageArticles,
+    allMatchedArticles,
+  };
+}
+
+interface StructureTreeNode {
+  title: string;
+  first: TocArticleEntry;
+  last: TocArticleEntry;
+  children: Map<string, StructureTreeNode>;
+}
+
+function buildStructureTree(
+  articles: TocArticleEntry[],
+  maxDepth: number,
+): Map<string, StructureTreeNode> {
+  const root = new Map<string, StructureTreeNode>();
+  for (const article of articles) {
+    const segments = article.path.map(normalizeSpace).filter(Boolean).slice(0, maxDepth);
+    let levelMap = root;
+    for (const seg of segments) {
+      let node = levelMap.get(seg);
+      if (!node) {
+        node = { title: seg, first: article, last: article, children: new Map() };
+        levelMap.set(seg, node);
+      } else {
+        node.last = article;
+      }
+      levelMap = node.children;
+    }
+  }
+  return root;
+}
+
+function renderStructureTreeLines(
+  nodes: Map<string, StructureTreeNode>,
+  depth: number,
+  out: string[],
+): void {
+  for (const node of nodes.values()) {
+    const range = formatArticleRange(node.first, node.last);
+    if (depth === 0) {
+      out.push(`## ${node.title} (${range})`);
+    } else {
+      out.push(`${"  ".repeat(depth - 1)}- ${node.title} (${range})`);
+    }
+    if (node.children.size > 0) {
+      renderStructureTreeLines(node.children, depth + 1, out);
+    }
+  }
+}
+
+export function renderTocViewMarkdown(view: LawTocView): string {
+  const lines: string[] = [];
+  const metaParts = [`本則 ${view.mainArticles}条 / 附則 ${view.supplArticles}条`];
+  if (view.law.enforcementDate) metaParts.push(`施行: ${view.law.enforcementDate}`);
+  if (view.query) metaParts.push(`絞込: "${view.query}" (${view.matchedArticles}件)`);
+
+  if (view.mode === "chapters") {
+    lines.push(`# ${view.law.title} (\`${view.law.lawId}\`) 目次（章節構成）`);
+    lines.push(`${metaParts.join(" | ")}（計${view.totalArticles}条）`);
+    lines.push("");
+
+    const mainArticles = view.allMatchedArticles.filter((a) => a.provision === "main");
+    const supplArticles = view.allMatchedArticles.filter((a) => a.provision === "suppl");
+
+    if (mainArticles.length === 0 && supplArticles.length === 0) {
+      lines.push(
+        view.query
+          ? `該当する章・節はありません（query: "${view.query}"）。別の語句を試してください。`
+          : "条文が見つかりませんでした。",
+      );
+      return lines.join("\n") + "\n";
+    }
+
+    if (mainArticles.length > 0) {
+      let mainRendered = "";
+      for (const maxDepth of [4, 3, 2, 1]) {
+        const tree = buildStructureTree(mainArticles, maxDepth);
+        if (tree.size === 0) {
+          mainRendered = `- 本則 (${formatArticleRange(mainArticles[0], mainArticles[mainArticles.length - 1])}・${mainArticles.length}条)`;
+          break;
+        }
+        const treeLines: string[] = [];
+        renderStructureTreeLines(tree, 0, treeLines);
+        mainRendered = treeLines.join("\n");
+        if (mainRendered.length <= TOC_CHAPTERS_TARGET_BODY_CHARS) {
+          break;
+        }
+      }
+      lines.push(mainRendered);
+    }
+
+    if (supplArticles.length > 0) {
+      const supplGroups = new Map<string, { first: TocArticleEntry; last: TocArticleEntry; count: number }>();
+      for (const a of supplArticles) {
+        const label = normalizeSpace(a.path[0] ?? "附則");
+        const existing = supplGroups.get(label);
+        if (existing) {
+          existing.last = a;
+          existing.count += 1;
+        } else {
+          supplGroups.set(label, { first: a, last: a, count: 1 });
+        }
+      }
+      if (supplGroups.size <= 3) {
+        for (const [label, g] of supplGroups.entries()) {
+          lines.push(`## ${label} (${formatArticleRange(g.first, g.last)})`);
+        }
+      } else {
+        lines.push(`## 附則（${supplGroups.size}改正・計${supplArticles.length}条）`);
+      }
+    }
+
+    lines.push("");
+    lines.push(
+      `> 条文一覧は query で絞込（例: query="不法行為"）または depth="articles" + offset/limit を指定してください。`,
+    );
+    return lines.join("\n") + "\n";
+  }
+
+  // mode === "articles"
+  if (view.articles.length > 0 && (view.offset > 0 || view.nextOffset !== null)) {
+    const startIdx = view.offset + 1;
+    const endIdx = view.offset + view.articles.length;
+    metaParts.push(`${startIdx}-${endIdx}/${view.matchedArticles}条`);
+  }
+
+  lines.push(`# ${view.law.title} (\`${view.law.lawId}\`) 目次`);
+  lines.push(metaParts.join(" | "));
+
+  if (view.articles.length === 0) {
+    lines.push("");
+    lines.push(
+      view.query
+        ? `該当する条文・見出しはありません（query: "${view.query}"）。別の語句や depth="chapters" を試してください。`
+        : `指定範囲に条文はありません（全${view.matchedArticles}条）。`,
+    );
+    return lines.join("\n") + "\n";
+  }
+
+  let lastPath = "";
+  for (const article of view.articles) {
+    const pathKey = article.path.map(normalizeSpace).filter(Boolean).join(" > ");
+    if (pathKey && pathKey !== lastPath) {
+      lines.push("");
+      lines.push(`## ${pathKey}`);
+      lastPath = pathKey;
+    } else if (!pathKey && lastPath === "" && lines.length === 2) {
+      lines.push("");
+    }
+    const label = formatCompactArticleNum(article.num, article.title, article.provision);
+    const caption = article.caption
+      ? article.caption.startsWith("（") || article.caption.startsWith("(")
+        ? article.caption
+        : `（${article.caption}）`
+      : "";
+    lines.push(`- ${label}${caption}`);
+  }
+
+  if (view.nextOffset !== null) {
+    lines.push("");
+    lines.push(`> 続きあり: offset=${view.nextOffset}（全${view.matchedArticles}条）`);
+  }
+
+  return lines.join("\n") + "\n";
 }
 
 export function renderTocMarkdown(toc: LawToc): string {

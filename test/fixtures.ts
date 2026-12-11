@@ -1,4 +1,5 @@
 import type {
+  EgovAstElement,
   EgovKeywordResponse,
   EgovLawDataResponse,
   EgovLawRevisionsResponse,
@@ -507,6 +508,195 @@ export const SAMPLE_REVISIONS_RESPONSE: EgovLawRevisionsResponse = {
       amendment_law_num: "令和五年法律第五十二号",
       repeal_status: "None",
       current_revision_status: "PreviousEnforced",
+    },
+  ],
+};
+
+function makeSimpleArticle(num: string, title: string, caption?: string): EgovAstElement {
+  const children: EgovAstElement[] = [];
+  if (caption) {
+    children.push({ tag: "ArticleCaption", attr: {}, children: [caption] });
+  }
+  children.push({ tag: "ArticleTitle", attr: {}, children: [title] });
+  children.push({
+    tag: "Paragraph",
+    attr: { Num: "1" },
+    children: [
+      { tag: "ParagraphNum", attr: {}, children: [] },
+      {
+        tag: "ParagraphSentence",
+        attr: {},
+        children: [{ tag: "Sentence", attr: { Num: "1" }, children: [`${title}の本文。`] }],
+      },
+    ],
+  });
+  return { tag: "Article", attr: { Num: num }, children };
+}
+
+export function createLargeCivilCodeFixture(): EgovLawDataResponse {
+  const generalArticles: EgovAstElement[] = [];
+  for (let i = 1; i <= 50; i++) {
+    generalArticles.push(makeSimpleArticle(String(i), `第${i}条`, `（総則第${i}項）`));
+  }
+  generalArticles.push(makeSimpleArticle("170:174", "第百七十条から第百七十四条まで"));
+
+  const obligationGeneralArticles: EgovAstElement[] = [];
+  for (let i = 399; i <= 448; i++) {
+    obligationGeneralArticles.push(makeSimpleArticle(String(i), `第${i}条`, `（債権総則第${i}項）`));
+  }
+
+  const tortArticles: EgovAstElement[] = [
+    makeSimpleArticle("709", "第七百九条", "（不法行為による損害賠償）"),
+    makeSimpleArticle("710", "第七百十条", "（財産以外の損害の賠償）"),
+    makeSimpleArticle("715", "第七百十五条", "（使用者等の責任）"),
+    makeSimpleArticle("724", "第七百二十四条", "（不法行為による損害賠償請求権の消滅時効）"),
+    makeSimpleArticle(
+      "724_2",
+      "第七百二十四条の二",
+      "（人の生命又は身体を害する不法行為による損害賠償請求権の消滅時効）",
+    ),
+  ];
+
+  const supplProvisions: EgovAstElement[] = [1, 2, 3, 4, 5].map((idx) => ({
+    tag: "SupplProvision",
+    attr: { AmendLawNum: `令和${idx}年法律第${idx * 10}号` },
+    children: [
+      { tag: "SupplProvisionLabel", attr: {}, children: ["附　則"] },
+      makeSimpleArticle("1", "第一条", "（施行期日）"),
+      makeSimpleArticle("2", "第二条", "（経過措置）"),
+    ],
+  }));
+
+  return {
+    attached_files_info: null,
+    law_info: {
+      law_type: "Act",
+      law_id: "129AC0000000089",
+      law_num: "明治二十九年法律第八十九号",
+      promulgation_date: "1896-04-27",
+    },
+    revision_info: {
+      law_revision_id: "129AC0000000089_20260401_506AC0000000033",
+      law_type: "Act",
+      law_title: "民法",
+      law_title_kana: "みんぽう",
+      abbrev: null,
+      category: "民事",
+      updated: "2026-04-01T00:00:00+09:00",
+      amendment_enforcement_date: "2026-04-01",
+      repeal_status: "None",
+      current_revision_status: "CurrentEnforced",
+    },
+    law_full_text: {
+      tag: "Law",
+      attr: { Era: "Meiji", Lang: "ja", LawType: "Act", Num: "89", Year: "29" },
+      children: [
+        {
+          tag: "LawBody",
+          attr: {},
+          children: [
+            { tag: "LawTitle", attr: {}, children: ["民法"] },
+            {
+              tag: "MainProvision",
+              attr: {},
+              children: [
+                {
+                  tag: "Part",
+                  attr: { Num: "1" },
+                  children: [
+                    { tag: "PartTitle", attr: {}, children: ["第一編　総則"] },
+                    {
+                      tag: "Chapter",
+                      attr: { Num: "1" },
+                      children: [
+                        { tag: "ChapterTitle", attr: {}, children: ["第一章　通則"] },
+                        ...generalArticles,
+                      ],
+                    },
+                  ],
+                },
+                {
+                  tag: "Part",
+                  attr: { Num: "3" },
+                  children: [
+                    { tag: "PartTitle", attr: {}, children: ["第三編　債権"] },
+                    {
+                      tag: "Chapter",
+                      attr: { Num: "1" },
+                      children: [
+                        { tag: "ChapterTitle", attr: {}, children: ["第一章　総則"] },
+                        ...obligationGeneralArticles,
+                      ],
+                    },
+                    {
+                      tag: "Chapter",
+                      attr: { Num: "5" },
+                      children: [
+                        { tag: "ChapterTitle", attr: {}, children: ["第五章　不法行為"] },
+                        ...tortArticles,
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+            ...supplProvisions,
+          ],
+        },
+      ],
+    },
+  };
+}
+
+export const SAMPLE_LARGE_CIVIL_CODE_DATA: EgovLawDataResponse = createLargeCivilCodeFixture();
+
+export const SAMPLE_MIXED_LAWS_SEARCH_RESPONSE: EgovLawsResponse = {
+  total_count: 39,
+  count: 2,
+  next_offset: 8,
+  laws: [
+    ...SAMPLE_ABBREV_SEARCH_RESPONSE.laws,
+    {
+      law_info: {
+        law_type: "Act",
+        law_id: "415AC0000000058",
+        law_num: "平成十五年法律第五十八号",
+        promulgation_date: "2003-05-30",
+      },
+      revision_info: {
+        law_revision_id: "415AC0000000058_20220401_503AC0000000037",
+        law_type: "Act",
+        law_title: "行政機関の保有する個人情報の保護に関する法律",
+        law_title_kana: "ぎょうせいきかんのほゆうするこじんじょうほうのほごにかんするほうりつ",
+        abbrev: "行政機関個人情報保護法",
+        category: "行政手続",
+        updated: "2023-12-26T10:39:30+09:00",
+        amendment_enforcement_date: "2022-04-01",
+        repeal_status: "Repeal",
+        current_revision_status: "Repeal",
+      },
+    },
+  ],
+};
+
+export const SAMPLE_LONG_SNIPPET_KEYWORD_RESPONSE: EgovKeywordResponse = {
+  total_count: 15,
+  sentence_count: 2,
+  next_offset: 8,
+  items: [
+    {
+      law_info: SAMPLE_RYOKAN_LAW_DATA.law_info,
+      revision_info: SAMPLE_RYOKAN_LAW_DATA.revision_info,
+      sentences: [
+        {
+          position: "mainprovision",
+          text: `営業者は、\n　　<span class="match">宿泊者名簿</span>を備え、${"あ".repeat(220)}。`,
+        },
+        {
+          position: "amendsupplprovision",
+          text: `附則の<span class="match">宿泊者名簿</span>に関する経過措置。`,
+        },
+      ],
     },
   ],
 };

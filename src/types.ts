@@ -144,6 +144,40 @@ export interface LawToc {
   articles: TocArticleEntry[];
 }
 
+export type TocDepth = "auto" | "chapters" | "articles";
+
+export interface TocViewOptions {
+  query?: string;
+  depth?: TocDepth;
+  offset?: number;
+  limit?: number;
+}
+
+export interface TocSectionSummary {
+  path: string[];
+  firstArticle: string;
+  lastArticle: string;
+  articleCount: number;
+  provision: "main" | "suppl";
+}
+
+export interface LawTocView {
+  law: LawMetadata;
+  totalArticles: number;
+  mainArticles: number;
+  supplArticles: number;
+  mode: "chapters" | "articles";
+  query: string | null;
+  matchedArticles: number;
+  offset: number;
+  limit: number;
+  nextOffset: number | null;
+  headings: TocHeading[];
+  sections: TocSectionSummary[];
+  articles: TocArticleEntry[];
+  allMatchedArticles: TocArticleEntry[];
+}
+
 export interface ParsedArticle {
   num: string;
   title: string;

@@ -4,7 +4,10 @@ import { createApp } from "../src/index.ts";
 import {
   SAMPLE_AMBIGUOUS_SEARCH_RESPONSE,
   SAMPLE_KEYWORD_RESPONSE,
+  SAMPLE_LARGE_CIVIL_CODE_DATA,
   SAMPLE_LAWS_SEARCH_RESPONSE,
+  SAMPLE_LONG_SNIPPET_KEYWORD_RESPONSE,
+  SAMPLE_MIXED_LAWS_SEARCH_RESPONSE,
   SAMPLE_REVISIONS_RESPONSE,
   SAMPLE_RYOKAN_LAW_DATA,
 } from "./fixtures.ts";
@@ -19,13 +22,40 @@ function createMcpTestApp() {
       if (title === "福祉") {
         return new Response(JSON.stringify(SAMPLE_AMBIGUOUS_SEARCH_RESPONSE), { status: 200 });
       }
+      if (title === "個人情報") {
+        return new Response(JSON.stringify(SAMPLE_MIXED_LAWS_SEARCH_RESPONSE), { status: 200 });
+      }
+      if (title === "民法") {
+        return new Response(
+          JSON.stringify({
+            total_count: 1,
+            count: 1,
+            next_offset: null,
+            laws: [
+              {
+                law_info: SAMPLE_LARGE_CIVIL_CODE_DATA.law_info,
+                revision_info: SAMPLE_LARGE_CIVIL_CODE_DATA.revision_info,
+                current_revision_info: SAMPLE_LARGE_CIVIL_CODE_DATA.revision_info,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
       return new Response(JSON.stringify(SAMPLE_LAWS_SEARCH_RESPONSE), { status: 200 });
     }
     if (parsed.pathname === "/api/2/keyword") {
+      const kw = parsed.searchParams.get("keyword") ?? "";
+      if (kw === "長文テスト") {
+        return new Response(JSON.stringify(SAMPLE_LONG_SNIPPET_KEYWORD_RESPONSE), { status: 200 });
+      }
       return new Response(JSON.stringify(SAMPLE_KEYWORD_RESPONSE), { status: 200 });
     }
     if (parsed.pathname === "/api/2/law_data/323AC0000000138") {
       return new Response(JSON.stringify(SAMPLE_RYOKAN_LAW_DATA), { status: 200 });
+    }
+    if (parsed.pathname === "/api/2/law_data/129AC0000000089") {
+      return new Response(JSON.stringify(SAMPLE_LARGE_CIVIL_CODE_DATA), { status: 200 });
     }
     if (parsed.pathname === "/api/2/law_revisions/323AC0000000138") {
       return new Response(JSON.stringify(SAMPLE_REVISIONS_RESPONSE), { status: 200 });
@@ -106,51 +136,83 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
       expect(tool.annotations.readOnlyHint).toBe(true);
       expect(tool.annotations.openWorldHint).toBe(true);
     }
+
+    // Schema token-efficiency budget: <= 2,200 chars
+    expect(JSON.stringify(json.result.tools).length).toBeLessThanOrEqual(2200);
   });
 
-  it("executes all 6 tools cleanly via tools/call", async () => {
+  it("executes all 6 tools cleanly via tools/call with compact Markdown and no structuredContent", async () => {
     const app = createMcpTestApp();
 
-    // 1. search_laws
+    // 1. search_laws (compact Markdown, omits titleKana/promulgationDate/sourceUrl, marks [廃止])
     const r1 = await rpc(app, {
       jsonrpc: "2.0",
       id: 10,
       method: "tools/call",
-      params: { name: "search_laws", arguments: { query: "旅館業法" } },
+      params: { name: "search_laws", arguments: { query: "個人情報" } },
     });
-    const b1 = (await r1.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+    const b1 = (await r1.json()) as {
+      result: { content: Array<{ text: string }>; structuredContent?: unknown; isError?: boolean };
+    };
     expect(b1.result.isError).toBeUndefined();
-    expect(b1.result.content[0].text).toContain("323AC0000000138");
+    expect(b1.result.structuredContent).toBeUndefined();
+    const t1 = b1.result.content[0].text;
+    expect(t1).toContain("個人情報の保護に関する法律 (`415AC0000000057`) | Act | 施行: 2026-11-02 | 略称: 個人情報保護法");
+    expect(t1).toContain("[廃止]");
+    expect(t1).toContain("offset=8");
+    expect(t1).not.toContain("titleKana");
+    expect(t1).not.toContain("promulgationDate");
+    expect(t1).not.toContain("https://laws.e-gov.go.jp/");
 
-    // 2. search_law_text
+    // 2. search_law_text (compact Markdown, HTML stripped, whitespace collapsed, long snippet trimmed)
     const r2 = await rpc(app, {
       jsonrpc: "2.0",
       id: 11,
       method: "tools/call",
-      params: { name: "search_law_text", arguments: { keyword: "宿泊者名簿" } },
+      params: { name: "search_law_text", arguments: { keyword: "長文テスト" } },
     });
-    const b2 = (await r2.json()) as { result: { content: Array<{ text: string }> } };
-    expect(b2.result.content[0].text).toContain("**宿泊者名簿**");
+    const b2 = (await r2.json()) as {
+      result: { content: Array<{ text: string }>; structuredContent?: unknown };
+    };
+    expect(b2.result.structuredContent).toBeUndefined();
+    const t2 = b2.result.content[0].text;
+    expect(t2).toContain("**旅館業法** (`323AC0000000138`)");
+    expect(t2).toContain("**宿泊者名簿**");
+    expect(t2).toContain("[附則]");
+    expect(t2).toContain("…");
+    expect(t2).not.toContain("<span");
+    expect(t2).not.toContain("titleKana");
 
-    // 3. get_law_toc
+    // 3. get_law_toc (small law -> compact 1-line-per-article Markdown)
     const r3 = await rpc(app, {
       jsonrpc: "2.0",
       id: 12,
       method: "tools/call",
       params: { name: "get_law_toc", arguments: { law: "旅館業法" } },
     });
-    const b3 = (await r3.json()) as { result: { content: Array<{ text: string }> } };
-    expect(b3.result.content[0].text).toContain("（宿泊者名簿）");
+    const b3 = (await r3.json()) as {
+      result: { content: Array<{ text: string }>; structuredContent?: unknown };
+    };
+    expect(b3.result.structuredContent).toBeUndefined();
+    const t3 = b3.result.content[0].text;
+    expect(t3).toContain("# 旅館業法 (`323AC0000000138`) 目次");
+    expect(t3).toContain("- 第6条（宿泊者名簿）");
+    expect(t3).toContain("- 第6条の2（特例）");
+    expect(t3).not.toContain('"articles":');
 
-    // 4. get_law_article
+    // 4. get_law_article (concise Markdown)
     const r4 = await rpc(app, {
       jsonrpc: "2.0",
       id: 13,
       method: "tools/call",
       params: { name: "get_law_article", arguments: { law: "旅館業法", article: "第六条の二" } },
     });
-    const b4 = (await r4.json()) as { result: { content: Array<{ text: string }> } };
+    const b4 = (await r4.json()) as {
+      result: { content: Array<{ text: string }>; structuredContent?: unknown };
+    };
+    expect(b4.result.structuredContent).toBeUndefined();
     expect(b4.result.content[0].text).toContain("### 第六条の二（特例）");
+    expect(b4.result.content[0].text.length).toBeLessThan(600);
 
     // 5. get_law_markdown (with pagination metadata)
     const r5 = await rpc(app, {
@@ -159,19 +221,88 @@ describe("Streamable HTTP MCP server (/mcp)", () => {
       method: "tools/call",
       params: { name: "get_law_markdown", arguments: { law: "323AC0000000138", offset: 0, limit: 2 } },
     });
-    const b5 = (await r5.json()) as { result: { content: Array<{ text: string }> } };
+    const b5 = (await r5.json()) as {
+      result: { content: Array<{ text: string }>; structuredContent?: unknown };
+    };
+    expect(b5.result.structuredContent).toBeUndefined();
     expect(b5.result.content[0].text).toContain("# 旅館業法");
     expect(b5.result.content[0].text).toContain('"nextOffset": 2');
 
-    // 6. get_law_revisions
+    // 6. get_law_revisions (compact 1-line-per-revision Markdown)
     const r6 = await rpc(app, {
       jsonrpc: "2.0",
       id: 15,
       method: "tools/call",
       params: { name: "get_law_revisions", arguments: { law: "旅館業法", limit: 5 } },
     });
-    const b6 = (await r6.json()) as { result: { content: Array<{ text: string }> } };
-    expect(b6.result.content[0].text).toContain("323AC0000000138_20250601_504AC0000000068");
+    const b6 = (await r6.json()) as {
+      result: { content: Array<{ text: string }>; structuredContent?: unknown };
+    };
+    expect(b6.result.structuredContent).toBeUndefined();
+    const t6 = b6.result.content[0].text;
+    expect(t6).toContain("- 施行 2025-06-01 | 公布 2022-06-17");
+    expect(t6).toContain("`323AC0000000138_20250601_504AC0000000068`");
+    expect(t6).toContain("[現行]");
+    expect(t6).not.toContain('"revisions":');
+  });
+
+  it("handles large-law get_law_toc auto chapters mode, query filtering, and depth=articles pagination", async () => {
+    const app = createMcpTestApp();
+
+    // Auto mode on large law (>80 articles) -> structure-only TOC < 4,000 chars
+    const autoRes = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 30,
+      method: "tools/call",
+      params: { name: "get_law_toc", arguments: { law: "民法" } },
+    });
+    const autoBody = (await autoRes.json()) as { result: { content: Array<{ text: string }> } };
+    const autoText = autoBody.result.content[0].text;
+    expect(autoText.length).toBeLessThan(4000);
+    expect(autoText).toContain("目次（章節構成）");
+    expect(autoText).toContain("- 第五章 不法行為 (第709条〜第724条の2)");
+    expect(autoText).toContain('query="不法行為"');
+    expect(autoText).not.toContain("- 第709条（不法行為による損害賠償）");
+
+    // Query filter on large law -> matching articles only
+    const queryRes = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 31,
+      method: "tools/call",
+      params: { name: "get_law_toc", arguments: { law: "民法", query: "不法行為" } },
+    });
+    const queryBody = (await queryRes.json()) as { result: { content: Array<{ text: string }> } };
+    const queryText = queryBody.result.content[0].text;
+    expect(queryText).toContain("- 第709条（不法行為による損害賠償）");
+    expect(queryText).toContain("- 第724条の2");
+    expect(queryText).not.toContain("- 第1条");
+
+    // Explicit depth="articles" with offset/limit
+    const pageRes = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 32,
+      method: "tools/call",
+      params: { name: "get_law_toc", arguments: { law: "民法", depth: "articles", offset: 0, limit: 10 } },
+    });
+    const pageBody = (await pageRes.json()) as { result: { content: Array<{ text: string }> } };
+    const pageText = pageBody.result.content[0].text;
+    expect(pageText).toContain("- 第1条（総則第1項）");
+    expect(pageText).toContain("- 第10条（総則第10項）");
+    expect(pageText).toContain("offset=10");
+    expect(pageText).not.toContain("- 第11条");
+
+    // Invalid depth -> structured error
+    const badDepth = await rpc(app, {
+      jsonrpc: "2.0",
+      id: 33,
+      method: "tools/call",
+      params: { name: "get_law_toc", arguments: { law: "民法", depth: "invalid" } },
+    });
+    const badDepthBody = (await badDepth.json()) as {
+      result: { isError: boolean; content: Array<{ text: string }> };
+    };
+    expect(badDepthBody.result.isError).toBe(true);
+    expect(badDepthBody.result.content[0].text).toContain("invalid_arguments");
   });
 
   it("formats protocol errors and structured tool errors cleanly", async () => {

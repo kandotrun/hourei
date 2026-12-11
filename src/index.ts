@@ -4,6 +4,7 @@ import { buildApiDirectoryJson, renderDocsHtml } from "./docs.ts";
 import { ApiError, EGOV_API_BASE, EgovClient, toLawSummary } from "./egov.ts";
 import { handleMcpPost } from "./mcp.ts";
 import {
+  buildTocView,
   extractLawMetadata,
   extractToc,
   findArticles,
@@ -11,7 +12,9 @@ import {
   renderArticlesMarkdown,
   renderLawMarkdown,
   renderTocMarkdown,
+  renderTocViewMarkdown,
 } from "./parser.ts";
+import type { TocDepth } from "./types.ts";
 
 function parseOptionalIntParam(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === "") return undefined;
@@ -157,17 +160,66 @@ export function createApp(client: EgovClient = new EgovClient()): Hono {
   // REST v1: Law TOC
   app.get("/v1/laws/:id/toc", async (c) => {
     const rawId = c.req.param("id");
+    const query = c.req.query("query") ?? c.req.query("q");
+    const rawDepth = c.req.query("depth");
+    const offset = parseOptionalIntParam(c.req.query("offset"));
+    const limit = parseOptionalIntParam(c.req.query("limit"));
+
+    let depth: TocDepth | undefined;
+    if (rawDepth !== undefined && rawDepth.trim() !== "") {
+      const trimmed = rawDepth.trim();
+      if (trimmed !== "auto" && trimmed !== "chapters" && trimmed !== "articles") {
+        throw new ApiError({
+          status: 400,
+          code: "invalid_parameter",
+          message: `Invalid depth query parameter value: "${rawDepth}".`,
+          retryable: false,
+          hint: 'Use depth="auto", "chapters", or "articles".',
+        });
+      }
+      depth = trimmed;
+    }
+
     const resolved = await client.resolveLawId(rawId);
     const data = await client.getLawData(resolved.lawId);
     const toc = extractToc(data);
 
+    const hasTocFilters =
+      (query !== undefined && query.trim() !== "") ||
+      depth !== undefined ||
+      offset !== undefined ||
+      limit !== undefined;
+
     if (wantsMarkdown(c.req.header("Accept"), c.req.query("format"), null)) {
-      return new Response(renderTocMarkdown(toc), {
+      const md = hasTocFilters
+        ? renderTocViewMarkdown(buildTocView(toc, { query, depth, offset, limit }))
+        : renderTocMarkdown(toc);
+      return new Response(md, {
         status: 200,
         headers: { "Content-Type": "text/markdown; charset=utf-8" },
       });
     }
-    return c.json(toc);
+
+    if (!hasTocFilters) {
+      return c.json(toc);
+    }
+
+    const view = buildTocView(toc, { query, depth, offset, limit });
+    return c.json({
+      law: view.law,
+      totalArticles: view.totalArticles,
+      mainArticles: view.mainArticles,
+      supplArticles: view.supplArticles,
+      mode: view.mode,
+      query: view.query,
+      matchedArticles: view.matchedArticles,
+      offset: view.offset,
+      limit: view.limit,
+      nextOffset: view.nextOffset,
+      headings: view.headings,
+      sections: view.sections,
+      articles: view.articles,
+    });
   });
 
   // REST v1: Specific article(s)

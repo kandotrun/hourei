@@ -5,6 +5,7 @@ import {
   SAMPLE_ABBREV_SEARCH_RESPONSE,
   SAMPLE_AMBIGUOUS_SEARCH_RESPONSE,
   SAMPLE_KEYWORD_RESPONSE,
+  SAMPLE_LARGE_CIVIL_CODE_DATA,
   SAMPLE_LAWS_SEARCH_RESPONSE,
   SAMPLE_REVISIONS_RESPONSE,
   SAMPLE_RYOKAN_LAW_DATA,
@@ -44,6 +45,10 @@ function makeMockFetch() {
       parsed.pathname === "/api/2/law_data/415AC0000000057"
     ) {
       return new Response(JSON.stringify(SAMPLE_RYOKAN_LAW_DATA), { status: 200 });
+    }
+
+    if (parsed.pathname === "/api/2/law_data/129AC0000000089") {
+      return new Response(JSON.stringify(SAMPLE_LARGE_CIVIL_CODE_DATA), { status: 200 });
     }
 
     if (parsed.pathname === "/api/2/law_revisions/323AC0000000138") {
@@ -174,6 +179,28 @@ describe("REST API endpoints", () => {
     expect(mdRes.status).toBe(200);
     expect(mdRes.headers.get("content-type")).toContain("text/markdown");
     expect(await mdRes.text()).toContain("# 旅館業法（目次）");
+
+    // Optional TOC filtering params on REST /v1/laws/:id/toc
+    const filteredJsonRes = await app.request(
+      "/v1/laws/129AC0000000089/toc?query=%E4%B8%8D%E6%B3%95%E8%A1%8C%E7%82%BA",
+    );
+    expect(filteredJsonRes.status).toBe(200);
+    const filteredJson = (await filteredJsonRes.json()) as {
+      mode: string;
+      matchedArticles: number;
+      articles: Array<{ num: string }>;
+    };
+    expect(filteredJson.mode).toBe("articles");
+    expect(filteredJson.matchedArticles).toBe(5);
+    expect(filteredJson.articles.map((a) => a.num)).toEqual(["709", "710", "715", "724", "724_2"]);
+
+    const chaptersMdRes = await app.request("/v1/laws/129AC0000000089/toc?format=md&depth=chapters");
+    expect(chaptersMdRes.status).toBe(200);
+    const chaptersMd = await chaptersMdRes.text();
+    expect(chaptersMd).toContain("第五章 不法行為 (第709条〜第724条の2)");
+
+    const badDepthRes = await app.request("/v1/laws/129AC0000000089/toc?depth=bad");
+    expect(badDepthRes.status).toBe(400);
   });
 
   it("GET /v1/laws/:id/articles/:selector returns JSON or Markdown and 404 when missing", async () => {

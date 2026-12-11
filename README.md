@@ -40,12 +40,12 @@ orca bot tools add https://hourei.2-38.com/mcp
 
 | ツール名 | 概要 |
 | --- | --- |
-| `search_laws` | 法令名・略称・法令種別で法令を検索 |
-| `search_law_text` | 法令本文の全文キーワード検索（ハイライト付き Markdown 抜粋） |
-| `get_law_toc` | 法令メタデータと章・節・条文目次を取得 |
+| `search_laws` | 法令名・略称・法令種別で法令を検索（コンパクト Markdown、既定 8 件） |
+| `search_law_text` | 法令本文の全文キーワード検索（抜粋付きコンパクト Markdown、既定 8 件） |
+| `get_law_toc` | コンパクト目次を取得（`query` 絞込・`depth` 切替・ページング対応。80 条超は自動で章節構成のみ返却） |
 | `get_law_article` | 指定した条文（単一・範囲・カンマ区切り）を Markdown で取得 |
 | `get_law_markdown` | 法令本文をページ分割 Markdown で取得（既定 30 条ずつ） |
-| `get_law_revisions` | 法令の改正履歴・施行日一覧を取得 |
+| `get_law_revisions` | 法令の改正履歴・施行日一覧を取得（コンパクト Markdown、既定 10 件） |
 
 エージェント向け利用ガイドを [`skills/hourei-mcp/SKILL.md`](./skills/hourei-mcp/SKILL.md) に同梱しています。
 
@@ -57,7 +57,7 @@ orca bot tools add https://hourei.2-38.com/mcp
 | `GET /v1/laws` | 法令検索（`?q=&type=&category=&limit=20&offset=0`） |
 | `GET /v1/keyword` | 条文全文キーワード検索（`?q=&type=&limit=20&offset=0`） |
 | `GET /v1/laws/:id` | 法令メタデータ・目次・条文 JSON（`:id.md` または `Accept: text/markdown` で Markdown、`?offset=&limit=` 対応） |
-| `GET /v1/laws/:id/toc` | コンパクトな目次 JSON（`?format=md` で Markdown） |
+| `GET /v1/laws/:id/toc` | コンパクトな目次 JSON（`?format=md` で Markdown、`?query=&depth=auto\|chapters\|articles&offset=&limit=` 対応） |
 | `GET /v1/laws/:id/articles/:selector` | 特定条文の抽出 JSON（`:selector.md` または `Accept: text/markdown` で Markdown） |
 | `GET /v1/laws/:id/revisions` | 改正履歴 JSON（`?limit=` 対応） |
 | `GET /health` | ヘルスチェック |
