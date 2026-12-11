@@ -1,0 +1,23 @@
+{
+  "name": "hourei",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "e-Gov Law API v2 Markdown/JSON API and read-only Streamable HTTP MCP server on Cloudflare Workers",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hono": "^5.0.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261209.1",
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
+  }
+}
