@@ -202,3 +202,11 @@ describe("buildTocView and renderTocViewMarkdown", () => {
     expect(smallChaptersMd).toContain("- 第一節 宿泊者名簿 (第6条〜第709条)");
   });
 });
+
+describe("article ranges typed with a Japanese IME", () => {
+  it("reads full-width dot ranges alongside numbered sub-articles", () => {
+    const articles = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第１条．．第２条、６＿２");
+    expect(articles.map((a) => a.num)).toEqual(["1", "2", "6_2"]);
+    expect(articles.every((a) => a.provision === "main")).toBe(true);
+  });
+});

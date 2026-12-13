@@ -907,6 +907,7 @@ function toHalfWidthDigitsAndSymbols(input: string): string {
   return input
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replace(/[＿]/g, "_")
+    .replace(/．/g, ".")
     .replace(/[－−ー‐―–—]/g, "-")
     .replace(/[，、]/g, ",")
     .replace(/[：]/g, ":")
