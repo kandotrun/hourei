@@ -4,6 +4,7 @@ import {
   extractInlineText,
   extractToc,
   findArticles,
+  parseArticleSelector,
   parseJapaneseNumber,
   renderLawMarkdown,
   renderTocMarkdown,
@@ -209,4 +210,10 @@ describe("article ranges typed with a Japanese IME", () => {
     expect(articles.map((a) => a.num)).toEqual(["1", "2", "6_2"]);
     expect(articles.every((a) => a.provision === "main")).toBe(true);
   });
+});
+
+it("understands katakana sub-article separators in older citations", () => {
+  expect(parseArticleSelector("附則第六条ノ二ノ三")).toEqual([
+    { kind: "exact", num: "6_2_3", provision: "suppl" },
+  ]);
 });
