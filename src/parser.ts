@@ -967,7 +967,7 @@ function normalizeJapaneseArticleToken(token: string): string | null {
   // Strip optional leading "第" and trailing "条"
   s = s.replace(/^第/, "");
   // Handle "6条の2", "六条の二", "6条の2の3", "6の2"
-  s = s.replace(/条の/g, "_");
+  s = s.replace(/ノ/g, "の").replace(/条の/g, "_");
   s = s.replace(/条$/, "");
   s = s.replace(/の/g, "_");
 
