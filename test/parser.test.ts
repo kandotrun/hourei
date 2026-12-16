@@ -220,5 +220,8 @@ it("understands katakana sub-article separators in older citations", () => {
 
 it("keeps interior and trailing zeros in positional article numbers", () => {
   expect(parseJapaneseNumber("一〇二")).toBe(102);
-  expect(parseArticleSelector("第一〇二条,第二〇条")).toEqual(parseArticleSelector("102,20"));
+  expect(parseArticleSelector("第一〇二条,第二〇条")).toEqual([
+    { kind: "exact", num: "102", provision: "auto" },
+    { kind: "exact", num: "20", provision: "auto" },
+  ]);
 });
