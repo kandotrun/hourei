@@ -957,8 +957,32 @@ export function parseJapaneseNumber(raw: string): number | null {
 
 export type ArticleSelectorSpec =
   | { kind: "exact"; num: string; provision: "main" | "suppl" | "auto" }
-  | { kind: "range"; start: number; end: number; provision: "main" | "suppl" }
+  | {
+      kind: "range";
+      start: number;
+      end: number;
+      startNum?: string;
+      endNum?: string;
+      provision: "main" | "suppl";
+    }
   | { kind: "ambiguous_dash"; a: number; b: number; provision: "main" | "suppl" | "auto" };
+
+const ARTICLE_NUM_RE = /^\d+(?:_\d+)*$/;
+
+function parseArticleTuple(num: string): number[] | null {
+  if (!ARTICLE_NUM_RE.test(num)) return null;
+  return num.split("_").map((part) => Number.parseInt(part, 10));
+}
+
+function compareArticleTuples(a: readonly number[], b: readonly number[]): number {
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    const av = a[i] ?? 0;
+    const bv = b[i] ?? 0;
+    if (av !== bv) return av - bv;
+  }
+  return 0;
+}
 
 function normalizeJapaneseArticleToken(token: string): string | null {
   let s = toHalfWidthDigitsAndSymbols(token).trim();
@@ -1005,19 +1029,33 @@ export function parseArticleSelector(rawSelector: string): ArticleSelectorSpec[]
       token = token.replace(/^(main:|本則\s*)/i, "").trim();
     }
 
-    // Explicit range with ".." e.g. "1..5" or "第一条..第五条"
-    if (token.includes("..")) {
-      const [leftRaw, rightRaw, ...rest] = token.split("..");
-      if (rest.length === 0) {
+    // Explicit range with ".." or Japanese/ASCII tilde/wave dash (e.g. "1..5", "第1条〜第5条", "1~5")
+    if (token.includes("..") || /[〜～~]/.test(token)) {
+      const rangeParts = token.split(/\.\.|[〜～~]/);
+      if (rangeParts.length === 2) {
+        const leftRaw = rangeParts[0];
+        let rightRaw = rangeParts[1].trim();
+        if (provision === "suppl") {
+          rightRaw = rightRaw.replace(/^(?:suppl:|附則\s*)/i, "").trim();
+        } else if (provision === "main") {
+          rightRaw = rightRaw.replace(/^(?:main:|本則\s*)/i, "").trim();
+        }
         const leftNorm = normalizeJapaneseArticleToken(leftRaw);
         const rightNorm = normalizeJapaneseArticleToken(rightRaw);
-        if (leftNorm && rightNorm && /^\d+$/.test(leftNorm) && /^\d+$/.test(rightNorm)) {
-          const start = Number.parseInt(leftNorm, 10);
-          const end = Number.parseInt(rightNorm, 10);
+        if (leftNorm && rightNorm && ARTICLE_NUM_RE.test(leftNorm) && ARTICLE_NUM_RE.test(rightNorm)) {
+          const leftTuple = parseArticleTuple(leftNorm)!;
+          const rightTuple = parseArticleTuple(rightNorm)!;
+          const swapped = compareArticleTuples(leftTuple, rightTuple) > 0;
+          const startNum = swapped ? rightNorm : leftNorm;
+          const endNum = swapped ? leftNorm : rightNorm;
+          const start = swapped ? rightTuple[0] : leftTuple[0];
+          const end = swapped ? leftTuple[0] : rightTuple[0];
+          const hasSubArticle = startNum.includes("_") || endNum.includes("_");
           specs.push({
             kind: "range",
-            start: Math.min(start, end),
-            end: Math.max(start, end),
+            start,
+            end,
+            ...(hasSubArticle ? { startNum, endNum } : {}),
             provision: provision === "suppl" ? "suppl" : "main",
           });
           continue;
@@ -1116,7 +1154,26 @@ export function findArticles(lawData: EgovLawDataResponse, selector: string): Pa
       }
     } else if (spec.kind === "range") {
       const pool = spec.provision === "suppl" ? supplArticles : mainArticles;
+      const startTuple = spec.startNum?.includes("_") ? parseArticleTuple(spec.startNum) : null;
+      const endTuple = spec.endNum?.includes("_") ? parseArticleTuple(spec.endNum) : null;
       for (const a of pool) {
+        if (startTuple || endTuple) {
+          const articleStartStr = a.num.includes(":") ? a.num.split(":")[0] : a.num;
+          const articleEndStr = a.num.includes(":") ? a.num.split(":")[1] : a.num;
+          const aStart = parseArticleTuple(articleStartStr);
+          const aEnd = parseArticleTuple(articleEndStr);
+          if (!aStart || !aEnd) continue;
+          const meetsStart = startTuple
+            ? compareArticleTuples(aEnd, startTuple) >= 0
+            : aEnd[0] >= spec.start;
+          const meetsEnd = endTuple
+            ? compareArticleTuples(aStart, endTuple) <= 0
+            : aStart[0] <= spec.end;
+          if (meetsStart && meetsEnd) {
+            pushUnique(a);
+          }
+          continue;
+        }
         const base = getBaseArticleNumber(a.num);
         if (base !== null && base >= spec.start && base <= spec.end) {
           pushUnique(a);

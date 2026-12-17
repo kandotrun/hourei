@@ -225,3 +225,23 @@ it("keeps interior and trailing zeros in positional article numbers", () => {
     { kind: "exact", num: "20", provision: "auto" },
   ]);
 });
+
+it("accepts wave dash and tilde article ranges formatted like TOC output", () => {
+  expect(parseArticleSelector("第1条〜第2条")).toEqual([
+    { kind: "range", start: 1, end: 2, provision: "main" },
+  ]);
+  expect(parseArticleSelector("第一条～第二条")).toEqual([
+    { kind: "range", start: 1, end: 2, provision: "main" },
+  ]);
+  expect(parseArticleSelector("附則第1条~第3条")).toEqual([
+    { kind: "range", start: 1, end: 3, provision: "suppl" },
+  ]);
+  const articles = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第1条〜第2条");
+  expect(articles.map((a) => a.num)).toEqual(["1", "2"]);
+
+  const subRange = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第1条〜第6条の2");
+  expect(subRange.map((a) => a.num)).toEqual(["1", "2", "6", "6_2"]);
+
+  const fromSub = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第6条の2〜第709条");
+  expect(fromSub.map((a) => a.num)).toEqual(["6_2", "14", "709"]);
+});
