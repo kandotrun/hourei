@@ -1005,10 +1005,17 @@ export function parseArticleSelector(rawSelector: string): ArticleSelectorSpec[]
       token = token.replace(/^(main:|本則\s*)/i, "").trim();
     }
 
-    // Explicit range with ".." e.g. "1..5" or "第一条..第五条"
-    if (token.includes("..")) {
-      const [leftRaw, rightRaw, ...rest] = token.split("..");
-      if (rest.length === 0) {
+    // Explicit range with ".." or Japanese/ASCII tilde/wave dash (e.g. "1..5", "第1条〜第5条", "1~5")
+    if (token.includes("..") || /[〜～~]/.test(token)) {
+      const rangeParts = token.split(/\.\.|[〜～~]/);
+      if (rangeParts.length === 2) {
+        const leftRaw = rangeParts[0];
+        let rightRaw = rangeParts[1].trim();
+        if (provision === "suppl") {
+          rightRaw = rightRaw.replace(/^(?:suppl:|附則\s*)/i, "").trim();
+        } else if (provision === "main") {
+          rightRaw = rightRaw.replace(/^(?:main:|本則\s*)/i, "").trim();
+        }
         const leftNorm = normalizeJapaneseArticleToken(leftRaw);
         const rightNorm = normalizeJapaneseArticleToken(rightRaw);
         if (leftNorm && rightNorm && /^\d+$/.test(leftNorm) && /^\d+$/.test(rightNorm)) {
