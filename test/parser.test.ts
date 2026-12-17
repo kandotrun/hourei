@@ -238,4 +238,10 @@ it("accepts wave dash and tilde article ranges formatted like TOC output", () =>
   ]);
   const articles = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第1条〜第2条");
   expect(articles.map((a) => a.num)).toEqual(["1", "2"]);
+
+  const subRange = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第1条〜第6条の2");
+  expect(subRange.map((a) => a.num)).toEqual(["1", "2", "6", "6_2"]);
+
+  const fromSub = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第6条の2〜第709条");
+  expect(fromSub.map((a) => a.num)).toEqual(["6_2", "14", "709"]);
 });
