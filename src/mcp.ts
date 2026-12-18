@@ -548,6 +548,9 @@ async function handleSingleRpc(
   client: EgovClient,
   req: JsonRpcRequest,
 ): Promise<JsonRpcResponse | null> {
+  if (req?.id != null && typeof req.id !== "string" && typeof req.id !== "number") {
+    return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: invalid id" } };
+  }
   if (
     !req ||
     typeof req !== "object" ||
