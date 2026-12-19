@@ -549,7 +549,7 @@ export function formatCompactArticleNum(
   const prefix = provision === "suppl" ? "附則" : "";
   const trimmed = num.trim().replace(/[０-９＿：]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
 
-  if (trimmed.includes(":")) {
+  if (trimmed.includes(":") && trimmed.indexOf(":") === trimmed.lastIndexOf(":")) {
     const [startRaw, endRaw] = trimmed.split(":");
     const startLabel = formatSingleArticleNum(startRaw);
     const endLabel = formatSingleArticleNum(endRaw);
