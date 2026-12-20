@@ -1104,14 +1104,34 @@ function getBaseArticleNumber(num: string): number | null {
   return match ? Number.parseInt(match[1], 10) : null;
 }
 
+function parseArticleNumRange(num: string): { start: number[]; end: number[] } | null {
+  const trimmed = num.trim();
+  if (!trimmed) return null;
+  const colonIdx = trimmed.indexOf(":");
+  if (colonIdx !== -1) {
+    if (colonIdx !== trimmed.lastIndexOf(":")) return null;
+    const start = parseArticleTuple(trimmed.slice(0, colonIdx).trim());
+    const end = parseArticleTuple(trimmed.slice(colonIdx + 1).trim());
+    if (!start || !end) return null;
+    return compareArticleTuples(start, end) <= 0
+      ? { start, end }
+      : { start: end, end: start };
+  }
+  const single = parseArticleTuple(trimmed);
+  return single ? { start: single, end: single } : null;
+}
+
 function articleNumMatchesExact(articleNum: string, targetNum: string): boolean {
   if (articleNum === targetNum) return true;
-  // Handle deleted article ranges in e-Gov XML like Num="10:15"
-  if (articleNum.includes(":") && /^\d+$/.test(targetNum)) {
-    const [s, e] = articleNum.split(":").map((x) => Number.parseInt(x, 10));
-    const t = Number.parseInt(targetNum, 10);
-    if (Number.isFinite(s) && Number.isFinite(e) && t >= s && t <= e) {
-      return true;
+  // Handle deleted article ranges in e-Gov XML like Num="10:15" or Num="10_2:10_5"
+  if (articleNum.includes(":")) {
+    const range = parseArticleNumRange(articleNum);
+    const target = parseArticleTuple(targetNum);
+    if (range && target) {
+      return (
+        compareArticleTuples(target, range.start) >= 0 &&
+        compareArticleTuples(target, range.end) <= 0
+      );
     }
   }
   return false;
@@ -1157,23 +1177,20 @@ export function findArticles(lawData: EgovLawDataResponse, selector: string): Pa
       const startTuple = spec.startNum?.includes("_") ? parseArticleTuple(spec.startNum) : null;
       const endTuple = spec.endNum?.includes("_") ? parseArticleTuple(spec.endNum) : null;
       for (const a of pool) {
-        if (startTuple || endTuple) {
-          const articleStartStr = a.num.includes(":") ? a.num.split(":")[0] : a.num;
-          const articleEndStr = a.num.includes(":") ? a.num.split(":")[1] : a.num;
-          const aStart = parseArticleTuple(articleStartStr);
-          const aEnd = parseArticleTuple(articleEndStr);
-          if (!aStart || !aEnd) continue;
+        const range = parseArticleNumRange(a.num);
+        if (range) {
           const meetsStart = startTuple
-            ? compareArticleTuples(aEnd, startTuple) >= 0
-            : aEnd[0] >= spec.start;
+            ? compareArticleTuples(range.end, startTuple) >= 0
+            : range.end[0] >= spec.start;
           const meetsEnd = endTuple
-            ? compareArticleTuples(aStart, endTuple) <= 0
-            : aStart[0] <= spec.end;
+            ? compareArticleTuples(range.start, endTuple) <= 0
+            : range.start[0] <= spec.end;
           if (meetsStart && meetsEnd) {
             pushUnique(a);
           }
           continue;
         }
+        if (a.num.includes(":")) continue;
         const base = getBaseArticleNumber(a.num);
         if (base !== null && base >= spec.start && base <= spec.end) {
           pushUnique(a);
@@ -1191,6 +1208,11 @@ export function findArticles(lawData: EgovLawDataResponse, selector: string): Pa
       }
       // For a < b (e.g. "1-5"), treat as inclusive range of articles in main provision.
       const rangeMatches = pool.filter((a) => {
+        const range = parseArticleNumRange(a.num);
+        if (range) {
+          return range.end[0] >= spec.a && range.start[0] <= spec.b;
+        }
+        if (a.num.includes(":")) return false;
         const base = getBaseArticleNumber(a.num);
         return base !== null && base >= spec.a && base <= spec.b;
       });

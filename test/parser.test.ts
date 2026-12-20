@@ -245,3 +245,73 @@ it("accepts wave dash and tilde article ranges formatted like TOC output", () =>
   const fromSub = findArticles(SAMPLE_RYOKAN_LAW_DATA, "第6条の2〜第709条");
   expect(fromSub.map((a) => a.num)).toEqual(["6_2", "14", "709"]);
 });
+
+it("matches e-Gov deleted article ranges accurately for both range selectors and branch numbers", () => {
+  const lawWithDeletedRanges = {
+    ...SAMPLE_RYOKAN_LAW_DATA,
+    law_full_text: {
+      tag: "Law",
+      children: [
+        {
+          tag: "LawBody",
+          children: [
+            {
+              tag: "MainProvision",
+              children: [
+                {
+                  tag: "Article",
+                  attr: { Num: "10" },
+                  children: [
+                    { tag: "ArticleTitle", children: ["第十条"] },
+                    { tag: "Paragraph", attr: { Num: "1" }, children: [{ tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["第十条本文。"] }] }] },
+                  ],
+                },
+                {
+                  tag: "Article",
+                  attr: { Num: "10_2:10_5" },
+                  children: [
+                    { tag: "ArticleTitle", children: ["第十条の二から第十条の五まで"] },
+                    { tag: "Paragraph", attr: { Num: "1" }, children: [{ tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["削除"] }] }] },
+                  ],
+                },
+                {
+                  tag: "Article",
+                  attr: { Num: "11:15" },
+                  children: [
+                    { tag: "ArticleTitle", children: ["第十一条から第十五条まで"] },
+                    { tag: "Paragraph", attr: { Num: "1" }, children: [{ tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["削除"] }] }] },
+                  ],
+                },
+                {
+                  tag: "Article",
+                  attr: { Num: "16" },
+                  children: [
+                    { tag: "ArticleTitle", children: ["第十六条"] },
+                    { tag: "Paragraph", attr: { Num: "1" }, children: [{ tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["第十六条本文。"] }] }] },
+                  ],
+                },
+                {
+                  tag: "Article",
+                  attr: { Num: "10:10_1:11" },
+                  children: [
+                    { tag: "ArticleTitle", children: ["不正な範囲"] },
+                    { tag: "Paragraph", attr: { Num: "1" }, children: [{ tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["削除"] }] }] },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  expect(findArticles(lawWithDeletedRanges, "10").map((a) => a.num)).toEqual(["10"]);
+  expect(findArticles(lawWithDeletedRanges, "10_3").map((a) => a.num)).toEqual(["10_2:10_5"]);
+  expect(findArticles(lawWithDeletedRanges, "12").map((a) => a.num)).toEqual(["11:15"]);
+  expect(findArticles(lawWithDeletedRanges, "12-14").map((a) => a.num)).toEqual(["11:15"]);
+  expect(findArticles(lawWithDeletedRanges, "第12条〜第14条").map((a) => a.num)).toEqual(["11:15"]);
+  expect(findArticles(lawWithDeletedRanges, "12..16").map((a) => a.num)).toEqual(["11:15", "16"]);
+  expect(findArticles(lawWithDeletedRanges, "9..10").map((a) => a.num)).toEqual(["10", "10_2:10_5"]);
+  expect(findArticles(lawWithDeletedRanges, "9-10").map((a) => a.num)).toEqual(["10", "10_2:10_5"]);
+});
