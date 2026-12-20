@@ -1190,6 +1190,7 @@ export function findArticles(lawData: EgovLawDataResponse, selector: string): Pa
           }
           continue;
         }
+        if (a.num.includes(":")) continue;
         const base = getBaseArticleNumber(a.num);
         if (base !== null && base >= spec.start && base <= spec.end) {
           pushUnique(a);
@@ -1211,6 +1212,7 @@ export function findArticles(lawData: EgovLawDataResponse, selector: string): Pa
         if (range) {
           return range.end[0] >= spec.a && range.start[0] <= spec.b;
         }
+        if (a.num.includes(":")) return false;
         const base = getBaseArticleNumber(a.num);
         return base !== null && base >= spec.a && base <= spec.b;
       });

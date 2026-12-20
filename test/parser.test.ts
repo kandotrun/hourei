@@ -290,6 +290,14 @@ it("matches e-Gov deleted article ranges accurately for both range selectors and
                     { tag: "Paragraph", attr: { Num: "1" }, children: [{ tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["第十六条本文。"] }] }] },
                   ],
                 },
+                {
+                  tag: "Article",
+                  attr: { Num: "10:10_1:11" },
+                  children: [
+                    { tag: "ArticleTitle", children: ["不正な範囲"] },
+                    { tag: "Paragraph", attr: { Num: "1" }, children: [{ tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["削除"] }] }] },
+                  ],
+                },
               ],
             },
           ],
@@ -304,4 +312,6 @@ it("matches e-Gov deleted article ranges accurately for both range selectors and
   expect(findArticles(lawWithDeletedRanges, "12-14").map((a) => a.num)).toEqual(["11:15"]);
   expect(findArticles(lawWithDeletedRanges, "第12条〜第14条").map((a) => a.num)).toEqual(["11:15"]);
   expect(findArticles(lawWithDeletedRanges, "12..16").map((a) => a.num)).toEqual(["11:15", "16"]);
+  expect(findArticles(lawWithDeletedRanges, "9..10").map((a) => a.num)).toEqual(["10", "10_2:10_5"]);
+  expect(findArticles(lawWithDeletedRanges, "9-10").map((a) => a.num)).toEqual(["10", "10_2:10_5"]);
 });
