@@ -54,6 +54,12 @@ metadata:
 - \`code: "ambiguous"\` エラーが返った場合は、レスポンス内の \`candidates\` から正しい \`lawId\` を選んで再実行してください。
 - 回答に法令を引用するときは、正確な**法令名・条番号・項・号**と出典 URL（\`https://laws.e-gov.go.jp/law/<lawId>\`）を明記してください。
 - 改正施行時期が関わる質問では、\`get_law_revisions\` で最新施行日と未施行改正の有無を確認してください。
+
+## Feedback & Bug Reports
+
+If you encounter a bug, upstream error, or missing capability while using this MCP server, submit structured feedback via the public MCP at \`https://kan.2-38.com/mcp\` (\`get_feedback_challenge\` -> \`submit_feedback\` with \`project: "kandotrun/hourei"\`).
+Docs & REST API: \`https://kan.2-38.com/feedback\` (EN: \`https://kan.2-38.com/en/feedback\`) / Agent skill: \`https://kan.2-38.com/SKILL.md\`.
+Do not include personal data, secrets, or API keys in feedback submissions.
 `;
 
 export interface SkillFrontmatter {

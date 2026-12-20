@@ -144,6 +144,12 @@ describe("REST API endpoints", () => {
         },
       ],
       repository: "https://github.com/kandotrun/hourei",
+      feedback: {
+        url: "https://kan.2-38.com/feedback",
+        skillUrl: "https://kan.2-38.com/SKILL.md",
+        mcpEndpoint: "https://kan.2-38.com/mcp",
+        project: "kandotrun/hourei",
+      },
       tools: [
         "search_laws",
         "search_law_text",
