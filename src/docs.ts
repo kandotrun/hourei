@@ -42,6 +42,12 @@ export function buildWellKnownMcpJson() {
       },
     ],
     repository: "https://github.com/kandotrun/hourei",
+    feedback: {
+      url: "https://kan.2-38.com/feedback",
+      skillUrl: "https://kan.2-38.com/SKILL.md",
+      mcpEndpoint: "https://kan.2-38.com/mcp",
+      project: "kandotrun/hourei",
+    },
     tools: MCP_TOOLS.map((t) => t.name),
   };
 }
@@ -330,7 +336,8 @@ curl -s "https://hourei.2-38.com/.well-known/mcp.json"</code></pre>
 
     <footer>
       <p>出典: デジタル庁 <a href="https://laws.e-gov.go.jp/" target="_blank" rel="noopener noreferrer">e-Gov 法令検索</a>（e-Gov 法令API Version 2）のデータを加工して提供しています。ソースコード: <a href="https://github.com/kandotrun/hourei" target="_blank" rel="noopener noreferrer">kandotrun/hourei</a></p>
-    </footer>
+        <p>Feedback / 要望・不具合報告: <a href="https://kan.2-38.com/feedback" target="_blank" rel="noopener noreferrer">kan.2-38.com/feedback</a>（AI エージェントは <a href="https://kan.2-38.com/SKILL.md" target="_blank" rel="noopener noreferrer">SKILL.md</a> / <code>https://kan.2-38.com/mcp</code>）</p>
+  </footer>
   </main>
   <script>
     document.querySelectorAll(".copy-btn").forEach((btn) => {
