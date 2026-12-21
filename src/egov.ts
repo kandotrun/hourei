@@ -75,14 +75,14 @@ export function toLawSummary(lawInfo: EgovLawInfo, revInfo: EgovRevisionInfo): L
   };
 }
 
-const NAMED_ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-};
+const NAMED_ENTITIES = new Map<string, string>([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+]);
 
 function decodeHtmlEntities(input: string): string {
   return input.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (match, entity: string) => {
@@ -98,7 +98,7 @@ function decodeHtmlEntities(input: string): string {
         ? String.fromCodePoint(code)
         : match;
     }
-    return NAMED_ENTITIES[entity.toLowerCase()] ?? match;
+    return NAMED_ENTITIES.get(entity.toLowerCase()) ?? match;
   });
 }
 
