@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { EgovClient } from "../src/egov.ts";
+import { EgovClient, stripHighlightHtml } from "../src/egov.ts";
 import { createApp } from "../src/index.ts";
 import { SKILL_FRONTMATTER, SKILL_MD } from "../src/skill.ts";
 import {
@@ -355,5 +355,16 @@ describe("REST API endpoints", () => {
 
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(mockCache.put).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("stripHighlightHtml", () => {
+  it("decodes HTML entities in a single pass with numeric/apos refs and skips empty highlight spans", () => {
+    const res = stripHighlightHtml(
+      '例: &amp;lt;式&amp;gt; と <span class="hit">&#x3042;&#12356;&apos;</span> <span class="hit">&nbsp;</span>&#x20BB7;&#xD800;&#1114112;',
+    );
+    expect(res.text).toBe("例: &lt;式&gt; と あい'  𠮷&#xD800;&#1114112;");
+    expect(res.markdown).toBe("例: &lt;式&gt; と **あい'**  𠮷&#xD800;&#1114112;");
+    expect(res.markdown).not.toContain("** **");
   });
 });
