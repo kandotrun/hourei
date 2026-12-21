@@ -209,8 +209,9 @@ export function formatSearchLawsMarkdown(res: SearchLawsResult): string {
 }
 
 function cleanSnippetText(raw: string, maxLen = MAX_SNIPPET_CHARS): string {
+  // Snippets in SearchKeywordResult are already stripped and entity-decoded by stripHighlightHtml;
+  // do not re-strip <...> or decoded angle-bracketed text (e.g. <条件>) will be dropped.
   const cleaned = raw
-    .replace(/<[^>]+>/g, "")
     .replace(/[\s\u3000]+/g, " ")
     .trim();
   if (cleaned.length <= maxLen) return cleaned;

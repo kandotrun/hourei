@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { EgovClient } from "../src/egov.ts";
+import { EgovClient, stripHighlightHtml } from "../src/egov.ts";
+import { formatSearchLawTextMarkdown } from "../src/mcp.ts";
 import { createApp } from "../src/index.ts";
 import { SKILL_FRONTMATTER, SKILL_MD } from "../src/skill.ts";
 import {
@@ -355,5 +356,55 @@ describe("REST API endpoints", () => {
 
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(mockCache.put).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("stripHighlightHtml", () => {
+  it("decodes HTML entities in a single pass with numeric/apos refs and skips empty highlight spans", () => {
+    const res = stripHighlightHtml(
+      '例: &amp;lt;式&amp;gt; と <span class="hit">&#x3042;&#12356;&apos;</span> <span class="hit">&nbsp;</span>&#x20BB7;&#xD800;&#1114112; &constructor; &toString;',
+    );
+    expect(res.text).toBe("例: &lt;式&gt; と あい'  𠮷&#xD800;&#1114112; &constructor; &toString;");
+    expect(res.markdown).toBe("例: &lt;式&gt; と **あい'**  𠮷&#xD800;&#1114112; &constructor; &toString;");
+    expect(res.markdown).not.toContain("** **");
+  });
+
+  it("preserves decoded angle-bracketed text when formatting MCP search_law_text snippets", () => {
+    const snippet = stripHighlightHtml('前&#60;条件&#62;後と<span class="hit">&lt;要件&gt;</span>');
+    const md = formatSearchLawTextMarkdown({
+      keyword: "要件",
+      totalCount: 1,
+      sentenceCount: 1,
+      offset: 0,
+      limit: 10,
+      nextOffset: null,
+      items: [
+        {
+          law: {
+            lawId: "323AC0000000138",
+            lawRevisionId: "323AC0000000138_20250601_504AC0000000068",
+            lawNum: "昭和二十三年法律第百三十八号",
+            title: "旅館業法",
+            titleKana: null,
+            abbrev: null,
+            category: null,
+            lawType: "Act",
+            promulgationDate: "1948-07-12",
+            enforcementDate: "2025-06-01",
+            updated: "2025-06-01",
+            repealStatus: "None",
+            sourceUrl: "https://laws.e-gov.go.jp/law/323AC0000000138",
+          },
+          snippets: [
+            {
+              position: "main",
+              text: snippet.text,
+              markdown: snippet.markdown,
+            },
+          ],
+        },
+      ],
+    });
+    expect(md).toContain("前<条件>後と**<要件>**");
   });
 });

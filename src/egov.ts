@@ -75,23 +75,41 @@ export function toLawSummary(lawInfo: EgovLawInfo, revInfo: EgovRevisionInfo): L
   };
 }
 
+const NAMED_ENTITIES = new Map<string, string>([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+]);
+
 function decodeHtmlEntities(input: string): string {
-  return input
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, " ");
+  return input.replace(/&(#[xX][0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (match, entity: string) => {
+    if (entity.startsWith("#x") || entity.startsWith("#X")) {
+      const code = Number.parseInt(entity.slice(2), 16);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+        ? String.fromCodePoint(code)
+        : match;
+    }
+    if (entity.startsWith("#")) {
+      const code = Number.parseInt(entity.slice(1), 10);
+      return Number.isFinite(code) && code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)
+        ? String.fromCodePoint(code)
+        : match;
+    }
+    return NAMED_ENTITIES.get(entity.toLowerCase()) ?? match;
+  });
 }
 
 export function stripHighlightHtml(html: string): { text: string; markdown: string } {
-  const markdown = decodeHtmlEntities(
-    html
-      .replace(/<span\b[^>]*>([\s\S]*?)<\/span>/gi, "**$1**")
-      .replace(/<[^>]+>/g, ""),
-  ).trim();
+  const withHighlights = html.replace(/<span\b[^>]*>([\s\S]*?)<\/span\s*>/gi, (_m, inner: string) => {
+    const stripped = inner.replace(/<[^>]+>/g, "");
+    const visible = decodeHtmlEntities(stripped).replace(/[\s\u00a0\u3000]+/g, "");
+    return visible ? `**${stripped}**` : stripped;
+  });
 
+  const markdown = decodeHtmlEntities(withHighlights.replace(/<[^>]+>/g, "")).trim();
   const text = decodeHtmlEntities(html.replace(/<[^>]+>/g, "")).trim();
   return { text, markdown };
 }
