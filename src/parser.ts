@@ -345,6 +345,10 @@ const HIERARCHY_TAG_MAP: Record<
   Division: { level: "division", titleTag: "DivisionTitle", mdLevel: 4 },
 };
 
+export type SupplProvisionEntry =
+  | { kind: "paragraph"; markdown: string }
+  | { kind: "article"; article: ParsedArticle };
+
 export interface ParsedLawStructure {
   law: LawMetadata;
   enactStatement: string | null;
@@ -357,6 +361,7 @@ export interface ParsedLawStructure {
     amendLawNum: string | null;
     directParagraphs: string[];
     articles: ParsedArticle[];
+    entries: SupplProvisionEntry[];
   }>;
   appdxTables: Array<{ title: string; markdown: string }>;
 }
@@ -452,20 +457,48 @@ export function parseLawStructure(lawData: EgovLawDataResponse): ParsedLawStruct
     });
 
     const directParagraphs: string[] = [];
+    const supplArticles: ParsedArticle[] = [];
+    const supplEntries: SupplProvisionEntry[] = [];
     for (const child of getChildren(suppl)) {
-      if (isAstElement(child) && child.tag === "Paragraph") {
+      if (!isAstElement(child)) continue;
+      if (child.tag === "Paragraph") {
         const rendered = renderParagraph(child);
-        if (rendered) directParagraphs.push(rendered);
+        if (rendered) {
+          directParagraphs.push(rendered);
+          supplEntries.push({ kind: "paragraph", markdown: rendered });
+        }
+      } else if (child.tag === "Article") {
+        const parsed = renderArticle(child, "suppl", [fullLabel]);
+        articles.push(parsed);
+        supplArticles.push(parsed);
+        supplEntries.push({ kind: "article", article: parsed });
+      } else if (child.tag in HIERARCHY_TAG_MAP) {
+        const spec = HIERARCHY_TAG_MAP[child.tag];
+        const titleNode = findChild(child, spec.titleTag);
+        const headingTitle = titleNode ? extractInlineText(titleNode).trim() : "";
+        if (headingTitle) {
+          headings.push({
+            level: spec.level,
+            num: child.attr?.Num ?? null,
+            title: headingTitle,
+            provision: "suppl",
+          });
+        }
+        const nextPath = headingTitle ? [fullLabel, headingTitle] : [fullLabel];
+        const beforeLen = supplArticles.length;
+        walkContainer(child, "suppl", nextPath, supplArticles);
+        for (let i = beforeLen; i < supplArticles.length; i++) {
+          supplEntries.push({ kind: "article", article: supplArticles[i] });
+        }
       }
     }
 
-    const supplArticles: ParsedArticle[] = [];
-    walkContainer(suppl, "suppl", [fullLabel], supplArticles);
     supplSections.push({
       label: fullLabel,
       amendLawNum,
       directParagraphs,
       articles: supplArticles,
+      entries: supplEntries,
     });
   }
 
@@ -1316,12 +1349,37 @@ export function renderLawMarkdown(
     }
   }
 
-  const supplArticleInfo = new WeakMap<ParsedArticle, { sectionIndex: number; isFirst: boolean }>();
+  interface SupplArticleRenderInfo {
+    sectionIndex: number;
+    isFirst: boolean;
+    leadingParagraphs: string[];
+    trailingParagraphs: string[];
+  }
+  const supplArticleInfo = new WeakMap<ParsedArticle, SupplArticleRenderInfo>();
   if (includeSuppl) {
     for (let sIdx = 0; sIdx < parsed.supplSections.length; sIdx++) {
       const sec = parsed.supplSections[sIdx];
-      for (let aIdx = 0; aIdx < sec.articles.length; aIdx++) {
-        supplArticleInfo.set(sec.articles[aIdx], { sectionIndex: sIdx, isFirst: aIdx === 0 });
+      if (sec.articles.length === 0) continue;
+      let pendingLeading: string[] = [];
+      let lastArticleInfo: SupplArticleRenderInfo | null = null;
+      for (const entry of sec.entries) {
+        if (entry.kind === "paragraph") {
+          if (lastArticleInfo === null) {
+            pendingLeading.push(entry.markdown);
+          } else {
+            lastArticleInfo.trailingParagraphs.push(entry.markdown);
+          }
+        } else {
+          const info: SupplArticleRenderInfo = {
+            sectionIndex: sIdx,
+            isFirst: lastArticleInfo === null,
+            leadingParagraphs: pendingLeading,
+            trailingParagraphs: [],
+          };
+          pendingLeading = [];
+          supplArticleInfo.set(entry.article, info);
+          lastArticleInfo = info;
+        }
       }
     }
   }
@@ -1348,7 +1406,7 @@ export function renderLawMarkdown(
     }
   }
 
-  let lastPath = "";
+  let lastHeadingKey = "";
   const emitParaOnlySupplSections = (fromIdx: number, toExclusive: number) => {
     for (let i = fromIdx; i < toExclusive; i++) {
       const sec = parsed.supplSections[i];
@@ -1359,23 +1417,28 @@ export function renderLawMarkdown(
         lines.push(paragraph);
         lines.push("");
       }
-      lastPath = sec.label;
+      lastHeadingKey = `suppl:${i}:${sec.label}`;
     }
   };
 
   for (const article of slice) {
     const supplInfo = includeSuppl ? supplArticleInfo.get(article) : undefined;
-    if (supplInfo && supplInfo.isFirst) {
-      if (nextParaOnlySupplIdx < supplInfo.sectionIndex) {
-        emitParaOnlySupplSections(nextParaOnlySupplIdx, supplInfo.sectionIndex);
+    if (supplInfo) {
+      if (supplInfo.isFirst) {
+        if (nextParaOnlySupplIdx < supplInfo.sectionIndex) {
+          emitParaOnlySupplSections(nextParaOnlySupplIdx, supplInfo.sectionIndex);
+        }
+        nextParaOnlySupplIdx = Math.max(nextParaOnlySupplIdx, supplInfo.sectionIndex + 1);
       }
-      nextParaOnlySupplIdx = Math.max(nextParaOnlySupplIdx, supplInfo.sectionIndex + 1);
       const sec = parsed.supplSections[supplInfo.sectionIndex];
-      if (sec && sec.directParagraphs.length > 0) {
-        lines.push(`## ${sec.label}`);
-        lines.push("");
-        lastPath = sec.label;
-        for (const paragraph of sec.directParagraphs) {
+      if (sec && supplInfo.leadingParagraphs.length > 0) {
+        const secHeadingKey = `suppl:${supplInfo.sectionIndex}:${sec.label}`;
+        if (secHeadingKey !== lastHeadingKey) {
+          lines.push(`## ${sec.label}`);
+          lines.push("");
+          lastHeadingKey = secHeadingKey;
+        }
+        for (const paragraph of supplInfo.leadingParagraphs) {
           lines.push(paragraph);
           lines.push("");
         }
@@ -1383,13 +1446,32 @@ export function renderLawMarkdown(
     }
 
     const pathKey = article.path.join(" > ");
-    if (pathKey && pathKey !== lastPath) {
+    const headingKey = supplInfo
+      ? `suppl:${supplInfo.sectionIndex}:${pathKey}`
+      : `main:${pathKey}`;
+    if (pathKey && headingKey !== lastHeadingKey) {
       lines.push(`## ${pathKey}`);
       lines.push("");
-      lastPath = pathKey;
+      lastHeadingKey = headingKey;
     }
     lines.push(article.markdown);
     lines.push("");
+
+    if (supplInfo && supplInfo.trailingParagraphs.length > 0) {
+      const sec = parsed.supplSections[supplInfo.sectionIndex];
+      if (sec) {
+        const secHeadingKey = `suppl:${supplInfo.sectionIndex}:${sec.label}`;
+        if (secHeadingKey !== lastHeadingKey) {
+          lines.push(`## ${sec.label}`);
+          lines.push("");
+          lastHeadingKey = secHeadingKey;
+        }
+        for (const paragraph of supplInfo.trailingParagraphs) {
+          lines.push(paragraph);
+          lines.push("");
+        }
+      }
+    }
   }
 
   if (
@@ -1418,7 +1500,10 @@ export function renderLawMarkdown(
 
   if (options.maxChars && options.maxChars > 0 && markdown.length > options.maxChars) {
     truncated = true;
-    const notice = `\n\n> [出力が ${options.maxChars} 文字を超えたため省略されました。\`offset\` / \`limit\` を指定するか、\`get_law_toc\` と \`get_law_article\` で必要な条文だけ取得してください。]\n`;
+    const notice =
+      totalArticles === 0
+        ? `\n\n> [出力が ${options.maxChars} 文字を超えたため省略されました。この法令には条文（\`<Article>\`）がなく条文単位のページ分割や \`get_law_article\` は利用できないため、全文は出典 URL（${parsed.law.sourceUrl}）をご参照ください。]\n`
+        : `\n\n> [出力が ${options.maxChars} 文字を超えたため省略されました。\`offset\` / \`limit\` を指定するか、\`get_law_toc\` と \`get_law_article\` で必要な条文だけ取得してください。]\n`;
     const budget = Math.max(200, options.maxChars - notice.length);
     markdown = markdown.slice(0, budget).trimEnd() + notice;
   }

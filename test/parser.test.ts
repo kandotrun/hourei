@@ -529,5 +529,142 @@ describe("direct Paragraph rendering in MainProvision and SupplProvision", () =>
     const shifted = renderLawMarkdown(paragraphOnlyLaw, { offset: 1 });
     expect(shifted.markdown).not.toContain("条見出しのない本則第一項。");
     expect(shifted.markdown).not.toContain("この省令は、公布の日から施行する。");
+
+    const truncatedParagraphOnly = renderLawMarkdown(paragraphOnlyLaw, { maxChars: 220 });
+    expect(truncatedParagraphOnly.truncated).toBe(true);
+    expect(truncatedParagraphOnly.markdown).toContain("条文（`<Article>`）がなく");
+    expect(truncatedParagraphOnly.markdown).toContain(SAMPLE_RYOKAN_LAW_DATA.law_info.law_id);
+    expect(truncatedParagraphOnly.markdown).not.toContain("get_law_toc");
+  });
+
+  it("preserves interleaved paragraph order in mixed SupplProvision and keeps duplicate-label SupplProvision headings distinct", () => {
+    const interleavedLaw = {
+      ...SAMPLE_RYOKAN_LAW_DATA,
+      law_full_text: {
+        tag: "Law",
+        children: [
+          {
+            tag: "LawBody",
+            children: [
+              {
+                tag: "SupplProvision",
+                children: [
+                  { tag: "SupplProvisionLabel", children: ["附則"] },
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "1" },
+                    children: [
+                      {
+                        tag: "ParagraphSentence",
+                        children: [{ tag: "Sentence", children: ["最初の附則（段落のみ）。"] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                tag: "SupplProvision",
+                children: [
+                  { tag: "SupplProvisionLabel", children: ["附則"] },
+                  {
+                    tag: "Article",
+                    attr: { Num: "1" },
+                    children: [
+                      { tag: "ArticleTitle", children: ["第一条"] },
+                      {
+                        tag: "Paragraph",
+                        attr: { Num: "1" },
+                        children: [
+                          {
+                            tag: "ParagraphSentence",
+                            children: [{ tag: "Sentence", children: ["二番目の附則の第一条。"] }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "2" },
+                    children: [
+                      { tag: "ParagraphNum", children: ["２"] },
+                      {
+                        tag: "ParagraphSentence",
+                        children: [{ tag: "Sentence", children: ["第一条と第二条の間にある直下段落。"] }],
+                      },
+                    ],
+                  },
+                  {
+                    tag: "Article",
+                    attr: { Num: "2" },
+                    children: [
+                      { tag: "ArticleTitle", children: ["第二条"] },
+                      {
+                        tag: "Paragraph",
+                        attr: { Num: "1" },
+                        children: [
+                          {
+                            tag: "ParagraphSentence",
+                            children: [{ tag: "Sentence", children: ["二番目の附則の第二条。"] }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "3" },
+                    children: [
+                      { tag: "ParagraphNum", children: ["３"] },
+                      {
+                        tag: "ParagraphSentence",
+                        children: [{ tag: "Sentence", children: ["第二条の後にある直下段落。"] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const full = renderLawMarkdown(interleavedLaw);
+    // Both distinct SupplProvision elements keep their own "## 附則" heading
+    const headingMatches = full.markdown.match(/^## 附則$/gm) ?? [];
+    expect(headingMatches).toHaveLength(2);
+
+    const idxP0 = full.markdown.indexOf("最初の附則（段落のみ）。");
+    const idxA1 = full.markdown.indexOf("二番目の附則の第一条。");
+    const idxMid = full.markdown.indexOf("第一条と第二条の間にある直下段落。");
+    const idxA2 = full.markdown.indexOf("二番目の附則の第二条。");
+    const idxTail = full.markdown.indexOf("第二条の後にある直下段落。");
+    expect(idxP0).toBeGreaterThan(-1);
+    expect(idxA1).toBeGreaterThan(idxP0);
+    expect(idxMid).toBeGreaterThan(idxA1);
+    expect(idxA2).toBeGreaterThan(idxMid);
+    expect(idxTail).toBeGreaterThan(idxA2);
+
+    // Pagination keeps each interleaved paragraph attached in statutory order without duplicating
+    const page1 = renderLawMarkdown(interleavedLaw, { offset: 0, limit: 1 });
+    expect((page1.markdown.match(/^## 附則$/gm) ?? []).length).toBe(2);
+    expect(page1.markdown).toContain("最初の附則（段落のみ）。");
+    expect(page1.markdown).toContain("二番目の附則の第一条。");
+    expect(page1.markdown).toContain("第一条と第二条の間にある直下段落。");
+    expect(page1.markdown.indexOf("第一条と第二条の間にある直下段落。")).toBeGreaterThan(
+      page1.markdown.indexOf("二番目の附則の第一条。"),
+    );
+    expect(page1.markdown).not.toContain("二番目の附則の第二条。");
+    expect(page1.markdown).not.toContain("第二条の後にある直下段落。");
+
+    const page2 = renderLawMarkdown(interleavedLaw, { offset: 1, limit: 1 });
+    expect(page2.markdown).not.toContain("最初の附則（段落のみ）。");
+    expect(page2.markdown).not.toContain("第一条と第二条の間にある直下段落。");
+    expect(page2.markdown).toContain("二番目の附則の第二条。");
+    expect(page2.markdown).toContain("第二条の後にある直下段落。");
+    expect(page2.markdown.indexOf("第二条の後にある直下段落。")).toBeGreaterThan(
+      page2.markdown.indexOf("二番目の附則の第二条。"),
+    );
   });
 });
