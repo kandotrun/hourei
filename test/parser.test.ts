@@ -315,3 +315,219 @@ it("matches e-Gov deleted article ranges accurately for both range selectors and
   expect(findArticles(lawWithDeletedRanges, "9..10").map((a) => a.num)).toEqual(["10", "10_2:10_5"]);
   expect(findArticles(lawWithDeletedRanges, "9-10").map((a) => a.num)).toEqual(["10", "10_2:10_5"]);
 });
+
+describe("direct Paragraph rendering in MainProvision and SupplProvision", () => {
+  it("renders direct paragraphs in paragraph-only and mixed SupplProvision sections in statutory order", () => {
+    const lawWithDirectSuppl = {
+      ...SAMPLE_RYOKAN_LAW_DATA,
+      law_full_text: {
+        tag: "Law",
+        children: [
+          {
+            tag: "LawBody",
+            children: [
+              {
+                tag: "MainProvision",
+                children: [
+                  {
+                    tag: "Article",
+                    attr: { Num: "1" },
+                    children: [
+                      { tag: "ArticleTitle", children: ["第一条"] },
+                      {
+                        tag: "Paragraph",
+                        attr: { Num: "1" },
+                        children: [
+                          { tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["本則第一条。"] }] },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                tag: "SupplProvision",
+                attr: { AmendLawNum: "令和二年法律第一号" },
+                children: [
+                  { tag: "SupplProvisionLabel", children: ["附　則"] },
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "1" },
+                    children: [
+                      { tag: "ParagraphNum", children: ["１"] },
+                      {
+                        tag: "ParagraphSentence",
+                        children: [{ tag: "Sentence", children: ["令和二年改正は公布の日から施行する。"] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                tag: "SupplProvision",
+                attr: { AmendLawNum: "令和四年法律第二号" },
+                children: [
+                  { tag: "SupplProvisionLabel", children: ["附　則"] },
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "1" },
+                    children: [
+                      { tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["令和四年附則の前置き項。"] }] },
+                    ],
+                  },
+                  {
+                    tag: "Article",
+                    attr: { Num: "1" },
+                    children: [
+                      { tag: "ArticleTitle", children: ["第一条"] },
+                      {
+                        tag: "Paragraph",
+                        attr: { Num: "1" },
+                        children: [
+                          { tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["令和四年附則第一条。"] }] },
+                        ],
+                      },
+                    ],
+                  },
+                  {
+                    tag: "Article",
+                    attr: { Num: "2" },
+                    children: [
+                      { tag: "ArticleTitle", children: ["第二条"] },
+                      {
+                        tag: "Paragraph",
+                        attr: { Num: "1" },
+                        children: [
+                          { tag: "ParagraphSentence", children: [{ tag: "Sentence", children: ["令和四年附則第二条。"] }] },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                tag: "SupplProvision",
+                attr: { AmendLawNum: "令和六年法律第三号" },
+                children: [
+                  { tag: "SupplProvisionLabel", children: ["附　則"] },
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "1" },
+                    children: [
+                      {
+                        tag: "ParagraphSentence",
+                        children: [{ tag: "Sentence", children: ["令和六年改正は政令で定める日から施行する。"] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const full = renderLawMarkdown(lawWithDirectSuppl);
+    expect(full.markdown).toContain("## 附　則（令和二年法律第一号）");
+    expect(full.markdown).toContain("令和二年改正は公布の日から施行する。");
+    expect(full.markdown).toContain("令和四年附則の前置き項。");
+    expect(full.markdown).toContain("## 附　則（令和六年法律第三号）");
+    expect(full.markdown).toContain("令和六年改正は政令で定める日から施行する。");
+    // Exact statutory order preserved without duplicate headings
+    const idx1 = full.markdown.indexOf("## 附　則（令和二年法律第一号）");
+    const idx2 = full.markdown.indexOf("## 附　則（令和四年法律第二号）");
+    const idx2Lead = full.markdown.indexOf("令和四年附則の前置き項。");
+    const idx2Art1 = full.markdown.indexOf("令和四年附則第一条。");
+    const idx3 = full.markdown.indexOf("## 附　則（令和六年法律第三号）");
+    expect(idx1).toBeLessThan(idx2);
+    expect(idx2).toBeLessThan(idx2Lead);
+    expect(idx2Lead).toBeLessThan(idx2Art1);
+    expect(idx2Art1).toBeLessThan(idx3);
+    expect(full.markdown.match(/## 附　則（令和四年法律第二号）/g)).toHaveLength(1);
+
+    // Paginated renders emit each direct-paragraph SupplProvision exactly once in order
+    const p1 = renderLawMarkdown(lawWithDirectSuppl, { offset: 0, limit: 1 });
+    expect(p1.markdown).not.toContain("令和二年改正は公布の日から施行する。");
+    expect(p1.markdown).not.toContain("令和六年改正は政令で定める日から施行する。");
+
+    const p2 = renderLawMarkdown(lawWithDirectSuppl, { offset: 1, limit: 1 });
+    expect(p2.markdown).toContain("令和二年改正は公布の日から施行する。");
+    expect(p2.markdown).toContain("令和四年附則の前置き項。");
+    expect(p2.markdown).toContain("令和四年附則第一条。");
+    expect(p2.markdown).not.toContain("令和六年改正は政令で定める日から施行する。");
+
+    const p3 = renderLawMarkdown(lawWithDirectSuppl, { offset: 2, limit: 1 });
+    expect(p3.markdown).not.toContain("令和二年改正は公布の日から施行する。");
+    expect(p3.markdown).not.toContain("令和四年附則の前置き項。");
+    expect(p3.markdown).toContain("令和四年附則第二条。");
+    expect(p3.markdown).toContain("令和六年改正は政令で定める日から施行する。");
+
+    // Out-of-range offset and includeSuppl=false omit supplementary provisions
+    const pastEnd = renderLawMarkdown(lawWithDirectSuppl, { offset: 10, limit: 5 });
+    expect(pastEnd.markdown).not.toContain("令和六年改正は政令で定める日から施行する。");
+
+    const mainOnly = renderLawMarkdown(lawWithDirectSuppl, { includeSuppl: false });
+    expect(mainOnly.markdown).toContain("本則第一条。");
+    expect(mainOnly.markdown).not.toContain("令和二年改正は公布の日から施行する。");
+    expect(mainOnly.markdown).not.toContain("令和六年改正は政令で定める日から施行する。");
+  });
+
+  it("renders direct paragraphs in MainProvision for article-less statutes on offset=0 only", () => {
+    const paragraphOnlyLaw = {
+      ...SAMPLE_RYOKAN_LAW_DATA,
+      law_full_text: {
+        tag: "Law",
+        children: [
+          {
+            tag: "LawBody",
+            children: [
+              {
+                tag: "MainProvision",
+                children: [
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "1" },
+                    children: [
+                      { tag: "ParagraphNum", children: ["１"] },
+                      {
+                        tag: "ParagraphSentence",
+                        children: [{ tag: "Sentence", children: ["条見出しのない本則第一項。"] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+              {
+                tag: "SupplProvision",
+                children: [
+                  { tag: "SupplProvisionLabel", children: ["附　則"] },
+                  {
+                    tag: "Paragraph",
+                    attr: { Num: "1" },
+                    children: [
+                      {
+                        tag: "ParagraphSentence",
+                        children: [{ tag: "Sentence", children: ["この省令は、公布の日から施行する。"] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    };
+
+    const rendered = renderLawMarkdown(paragraphOnlyLaw);
+    expect(rendered.totalArticles).toBe(0);
+    expect(rendered.markdown).toContain("**１**　条見出しのない本則第一項。");
+    expect(rendered.markdown).toContain("## 附　則");
+    expect(rendered.markdown).toContain("この省令は、公布の日から施行する。");
+
+    const shifted = renderLawMarkdown(paragraphOnlyLaw, { offset: 1 });
+    expect(shifted.markdown).not.toContain("条見出しのない本則第一項。");
+    expect(shifted.markdown).not.toContain("この省令は、公布の日から施行する。");
+  });
+});

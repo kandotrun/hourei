@@ -349,6 +349,7 @@ export interface ParsedLawStructure {
   law: LawMetadata;
   enactStatement: string | null;
   preamble: string | null;
+  mainDirectParagraphs: string[];
   headings: TocHeading[];
   articles: ParsedArticle[];
   supplSections: Array<{
@@ -364,6 +365,7 @@ export function parseLawStructure(lawData: EgovLawDataResponse): ParsedLawStruct
   const law = extractLawMetadata(lawData);
   const headings: TocHeading[] = [];
   const articles: ParsedArticle[] = [];
+  const mainDirectParagraphs: string[] = [];
   const supplSections: ParsedLawStructure["supplSections"] = [];
   const appdxTables: ParsedLawStructure["appdxTables"] = [];
 
@@ -373,6 +375,7 @@ export function parseLawStructure(lawData: EgovLawDataResponse): ParsedLawStruct
       law,
       enactStatement: null,
       preamble: null,
+      mainDirectParagraphs,
       headings,
       articles,
       supplSections,
@@ -425,6 +428,12 @@ export function parseLawStructure(lawData: EgovLawDataResponse): ParsedLawStruct
 
   const mainProvision = findChild(lawBody, "MainProvision");
   if (mainProvision) {
+    for (const child of getChildren(mainProvision)) {
+      if (isAstElement(child) && child.tag === "Paragraph") {
+        const rendered = renderParagraph(child);
+        if (rendered) mainDirectParagraphs.push(rendered);
+      }
+    }
     const mainList: ParsedArticle[] = [];
     walkContainer(mainProvision, "main", [], mainList);
   }
@@ -486,6 +495,7 @@ export function parseLawStructure(lawData: EgovLawDataResponse): ParsedLawStruct
     law,
     enactStatement,
     preamble,
+    mainDirectParagraphs,
     headings,
     articles,
     supplSections,
@@ -1298,10 +1308,80 @@ export function renderLawMarkdown(
       lines.push(parsed.preamble);
       lines.push("");
     }
+    if (parsed.mainDirectParagraphs.length > 0) {
+      for (const paragraph of parsed.mainDirectParagraphs) {
+        lines.push(paragraph);
+        lines.push("");
+      }
+    }
+  }
+
+  const supplArticleInfo = new WeakMap<ParsedArticle, { sectionIndex: number; isFirst: boolean }>();
+  if (includeSuppl) {
+    for (let sIdx = 0; sIdx < parsed.supplSections.length; sIdx++) {
+      const sec = parsed.supplSections[sIdx];
+      for (let aIdx = 0; aIdx < sec.articles.length; aIdx++) {
+        supplArticleInfo.set(sec.articles[aIdx], { sectionIndex: sIdx, isFirst: aIdx === 0 });
+      }
+    }
+  }
+
+  let nextParaOnlySupplIdx = 0;
+  if (includeSuppl) {
+    const firstSupplInSlice = slice.find((a) => a.provision === "suppl");
+    if (firstSupplInSlice) {
+      const info = supplArticleInfo.get(firstSupplInSlice);
+      if (info) {
+        if (info.isFirst) {
+          let prevWithArticles = -1;
+          for (let i = info.sectionIndex - 1; i >= 0; i--) {
+            if (parsed.supplSections[i].articles.length > 0) {
+              prevWithArticles = i;
+              break;
+            }
+          }
+          nextParaOnlySupplIdx = prevWithArticles + 1;
+        } else {
+          nextParaOnlySupplIdx = info.sectionIndex + 1;
+        }
+      }
+    }
   }
 
   let lastPath = "";
+  const emitParaOnlySupplSections = (fromIdx: number, toExclusive: number) => {
+    for (let i = fromIdx; i < toExclusive; i++) {
+      const sec = parsed.supplSections[i];
+      if (!sec || sec.articles.length > 0 || sec.directParagraphs.length === 0) continue;
+      lines.push(`## ${sec.label}`);
+      lines.push("");
+      for (const paragraph of sec.directParagraphs) {
+        lines.push(paragraph);
+        lines.push("");
+      }
+      lastPath = sec.label;
+    }
+  };
+
   for (const article of slice) {
+    const supplInfo = includeSuppl ? supplArticleInfo.get(article) : undefined;
+    if (supplInfo && supplInfo.isFirst) {
+      if (nextParaOnlySupplIdx < supplInfo.sectionIndex) {
+        emitParaOnlySupplSections(nextParaOnlySupplIdx, supplInfo.sectionIndex);
+      }
+      nextParaOnlySupplIdx = Math.max(nextParaOnlySupplIdx, supplInfo.sectionIndex + 1);
+      const sec = parsed.supplSections[supplInfo.sectionIndex];
+      if (sec && sec.directParagraphs.length > 0) {
+        lines.push(`## ${sec.label}`);
+        lines.push("");
+        lastPath = sec.label;
+        for (const paragraph of sec.directParagraphs) {
+          lines.push(paragraph);
+          lines.push("");
+        }
+      }
+    }
+
     const pathKey = article.path.join(" > ");
     if (pathKey && pathKey !== lastPath) {
       lines.push(`## ${pathKey}`);
@@ -1310,6 +1390,14 @@ export function renderLawMarkdown(
     }
     lines.push(article.markdown);
     lines.push("");
+  }
+
+  if (
+    includeSuppl &&
+    nextOffset === null &&
+    (slice.length > 0 || (totalArticles === 0 && offset === 0))
+  ) {
+    emitParaOnlySupplSections(nextParaOnlySupplIdx, parsed.supplSections.length);
   }
 
   if (offset === 0 && limit === null && parsed.appdxTables.length > 0) {
